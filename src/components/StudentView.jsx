@@ -1,0 +1,266 @@
+import { useState } from 'react';
+import {
+  ArrowRight,
+  BookOpen,
+  ClipboardList,
+  Clock,
+  Layers,
+  Link2,
+  Sparkles,
+} from 'lucide-react';
+import { JLPT_LEVELS } from '../data/mockData';
+import { TrangSenseiIllustration } from './Illustrations';
+
+const LEVEL_LIST = ['N5', 'N4', 'N3', 'N2', 'N1'];
+
+export function StudentView({
+  decks,
+  exams,
+  onSelectFlashcard,
+  onSelectExam,
+  onCopyLink,
+}) {
+  const [selectedLevel, setSelectedLevel] = useState('ALL');
+
+  const filteredExams =
+    selectedLevel === 'ALL'
+      ? exams
+      : exams.filter((e) => e.level === selectedLevel);
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-10">
+      {/* Warm Notebook Welcome Banner */}
+      <section className="paper-card p-6 sm:p-8 bg-[#FFFFFF] relative overflow-hidden">
+        <div className="flex flex-col md:flex-row items-center justify-between gap-6">
+          <div className="space-y-3 text-center md:text-left max-w-2xl">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full bg-[#EDF4EE] text-[#4A7C59] border border-[#C6DFCD]">
+              <Sparkles className="w-3.5 h-3.5" />
+              Góc Học Viên • Luyện tập mỗi ngày cùng Trang Sensei
+            </span>
+            <h1 className="font-jp font-extrabold text-2xl sm:text-3xl text-[#2C3531] leading-snug">
+              Học tiếng Nhật nhẹ nhàng như ghi chép vào sổ tay mỗi ngày 🍵
+            </h1>
+            <p className="text-sm sm:text-base text-[#6B726E] leading-relaxed">
+              Chọn bộ Flashcard hoặc đề luyện thi JLPT bên dưới, nhập tên rồi bắt đầu làm bài ngay — không cần đăng nhập hay mật khẩu.
+            </p>
+          </div>
+          <div className="shrink-0">
+            <TrangSenseiIllustration className="w-32 h-32 sm:w-36 sm:h-36" />
+          </div>
+        </div>
+      </section>
+
+      {/* Section 1: Flashcards */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 text-[#4A7C59] font-semibold text-xs uppercase tracking-wider mb-1">
+              <Layers className="w-4 h-4" />
+              Flashcard chuẩn JLPT • 4 chế độ luyện tập
+            </div>
+            <h2 className="font-jp font-bold text-xl sm:text-2xl text-[#2C3531]">
+              Bộ thẻ Từ vựng &amp; Kanji
+            </h2>
+          </div>
+          <span className="text-xs text-[#6B726E]">
+            {decks.length} bộ thẻ sẵn sàng
+          </span>
+        </div>
+
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+          {decks.map((deck) => {
+            const levelInfo = JLPT_LEVELS[deck.level] || JLPT_LEVELS.N5;
+            return (
+              <div
+                key={deck.id}
+                className="paper-card p-5 flex flex-col justify-between hover:border-[#4A7C59]/60 transition-colors"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <span
+                      className={`inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-0.5 rounded-full border ${levelInfo.badgeBg} ${levelInfo.badgeText} ${levelInfo.border}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${levelInfo.dot}`} />
+                      {levelInfo.code}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onCopyLink('flashcard', deck.id)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#6B726E] hover:text-[#4A7C59] px-2 py-1 rounded-lg hover:bg-[#FAF7F2] cursor-pointer"
+                      title="Copy link bài tập này"
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                      Link
+                    </button>
+                  </div>
+
+                  <h3 className="font-jp font-bold text-lg text-[#2C3531] mb-1.5">
+                    {deck.title}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-[#6B726E] leading-relaxed mb-4">
+                    {deck.description || 'Bộ thẻ từ vựng luyện tập theo chuẩn JLPT.'}
+                  </p>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs text-[#6B726E] pb-3 mb-3 border-b border-[#EFEAE0]">
+                    <span className="inline-flex items-center gap-1">
+                      <BookOpen className="w-3.5 h-3.5 text-[#4A7C59]" />
+                      {deck.cards.length} thẻ từ vựng
+                    </span>
+                    <span>Lật thẻ • Quiz • Ghép cặp</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onSelectFlashcard(deck)}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#4A7C59] hover:bg-[#3B6448] text-white font-semibold text-sm shadow-xs transition-colors cursor-pointer"
+                  >
+                    <span>Vào luyện tập</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Section 2: JLPT Exam Library N5 - N1 */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-[#E07A5F] font-semibold text-xs uppercase tracking-wider mb-1">
+              <ClipboardList className="w-4 h-4" />
+              Chấm điểm tức thì &amp; Giải thích chi tiết
+            </div>
+            <h2 className="font-jp font-bold text-xl sm:text-2xl text-[#2C3531]">
+              Thư viện Đề thi JLPT (N5 – N1)
+            </h2>
+          </div>
+
+          {/* 5 Pastel Level Filters */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelectedLevel('ALL')}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                selectedLevel === 'ALL'
+                  ? 'bg-[#2C3531] text-white border-[#2C3531]'
+                  : 'bg-white text-[#6B726E] border-[#E6E0D4] hover:border-[#2C3531]/40'
+              }`}
+            >
+              Tất cả ({exams.length})
+            </button>
+            {LEVEL_LIST.map((lvl) => {
+              const info = JLPT_LEVELS[lvl];
+              const isSelected = selectedLevel === lvl;
+              return (
+                <button
+                  key={lvl}
+                  type="button"
+                  onClick={() => setSelectedLevel(lvl)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                    isSelected
+                      ? `${info.badgeBg} ${info.badgeText} ${info.border} ring-2 ring-offset-1 ring-[#4A7C59]/30`
+                      : `bg-white ${info.badgeText} border-[#E6E0D4] hover:${info.badgeBg}`
+                  }`}
+                >
+                  {lvl}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Pastel Level Overview Strip */}
+        <div className="grid grid-cols-5 gap-2 sm:gap-3">
+          {LEVEL_LIST.map((lvl) => {
+            const info = JLPT_LEVELS[lvl];
+            const count = exams.filter((e) => e.level === lvl).length;
+            const isActive = selectedLevel === lvl;
+            return (
+              <button
+                key={lvl}
+                type="button"
+                onClick={() => setSelectedLevel(isActive ? 'ALL' : lvl)}
+                className={`p-2.5 sm:p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${info.cardBg} ${info.border} ${
+                  isActive ? 'ring-2 ring-[#4A7C59]/40 shadow-sm' : 'hover:shadow-xs'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-0.5">
+                  <span className={`font-jp font-extrabold text-base sm:text-lg ${info.badgeText}`}>
+                    {lvl}
+                  </span>
+                  <span className={`w-2 h-2 rounded-full ${info.dot}`} />
+                </div>
+                <div className="text-[11px] sm:text-xs text-[#6B726E] truncate">
+                  {count} đề thi
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Exam Cards */}
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+          {filteredExams.map((exam) => {
+            const levelInfo = JLPT_LEVELS[exam.level] || JLPT_LEVELS.N5;
+            return (
+              <div
+                key={exam.id}
+                className="paper-card p-5 flex flex-col justify-between hover:border-[#E07A5F]/60 transition-colors"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <span
+                      className={`inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-0.5 rounded-full border ${levelInfo.badgeBg} ${levelInfo.badgeText} ${levelInfo.border}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${levelInfo.dot}`} />
+                      JLPT {levelInfo.code}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onCopyLink('exam', exam.id)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#6B726E] hover:text-[#E07A5F] px-2 py-1 rounded-lg hover:bg-[#FAF7F2] cursor-pointer"
+                      title="Copy link đề thi này"
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                      Link
+                    </button>
+                  </div>
+
+                  <h3 className="font-jp font-bold text-base sm:text-lg text-[#2C3531] mb-3 leading-snug">
+                    {exam.title}
+                  </h3>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs text-[#6B726E] pb-3 mb-3 border-b border-[#EFEAE0]">
+                    <span className="inline-flex items-center gap-1">
+                      <ClipboardList className="w-3.5 h-3.5 text-[#E07A5F]" />
+                      {exam.questionIds.length} câu hỏi
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5 text-[#4A7C59]" />
+                      {exam.durationMinutes} phút
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onSelectExam(exam)}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#E07A5F] hover:bg-[#C9654B] text-white font-semibold text-sm shadow-xs transition-colors cursor-pointer"
+                  >
+                    <span>Làm đề ngay</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}
