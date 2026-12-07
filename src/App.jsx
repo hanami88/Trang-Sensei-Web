@@ -1,26 +1,34 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { ExamSession } from './components/ExamSession';
 import { FlashcardSession } from './components/FlashcardSession';
 import { Header } from './components/Header';
-import { NameEntryModal } from './components/NameEntryModal';
+import { LoginView } from './components/LoginView';
 import { StudentView } from './components/StudentView';
 import { TeacherView } from './components/TeacherView';
 import { QUESTION_BANK } from './data/mockData';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
+import {
+  callManageStudentApi,
+  createExam,
+  createFlashcardSet,
+  createSubmission,
+  fetchExams,
+  fetchFlashcardSets,
+  fetchProfile,
+  fetchStudents,
+  fetchSubmissions,
+  seedDemoData,
+} from './services/supabaseService';
 import {
   buildAssignmentLink,
   buildZaloMessage,
   copyTextToClipboard,
-  loadDecks,
-  loadExams,
-  loadLastStudentName,
-  loadResults,
-  resetAllDemoData,
-  saveDecks,
-  saveExams,
-  saveLastStudentName,
-  saveResults,
+  downloadJsonBackup,
 } from './utils/storage';
+
+const LOCKED_ACCOUNT_MESSAGE =
+  'Tài khoản của bạn đã bị tạm khóa. Vui lòng liên hệ Trang Sensei.';
 
 function readUrlAssignment() {
   const params = new URLSearchParams(window.location.search);
@@ -45,113 +53,199 @@ function updateUrlQuery(type, id) {
 }
 
 export function App() {
-  const [decks, setDecks] = useState(() => loadDecks());
-  const [exams, setExams] = useState(() => loadExams());
-  const [results, setResults] = useState(() => loadResults());
-  const [role, setRole] = useState('student');
-  const [studentName, setStudentName] = useState(() => loadLastStudentName());
+  const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
+  const [authError, setAuthError] = useState('');
+  const [profile, setProfile] = useState(null);
 
-  // Pending assignment waiting for student name modal
-  const [pendingAssignment, setPendingAssignment] = useState(() => {
-    const fromUrl = readUrlAssignment();
-    if (!fromUrl) return null;
-    if (fromUrl.type === 'flashcard') {
-      const found = loadDecks().find((d) => d.id === fromUrl.id);
-      if (found) {
-        return {
-          type: 'flashcard',
-          id: found.id,
-          title: found.title,
-          level: found.level,
-          count: found.cards.length,
-        };
-      }
-    } else if (fromUrl.type === 'exam') {
-      const found = loadExams().find((e) => e.id === fromUrl.id);
-      if (found) {
-        return {
-          type: 'exam',
-          id: found.id,
-          title: found.title,
-          level: found.level,
-          count: found.questionIds.length,
-          durationMinutes: found.durationMinutes,
-        };
-      }
-    }
-    return null;
-  });
+  const [dataLoading, setDataLoading] = useState(false);
+  const [decks, setDecks] = useState([]);
+  const [exams, setExams] = useState([]);
+  const [submissions, setSubmissions] = useState([]);
+  const [students, setStudents] = useState([]);
 
-  // Active session after entering name
   const [activeSession, setActiveSession] = useState(null);
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useState(null);
 
-  const showToast = useCallback((message) => {
-    setToast(message);
+  const showToast = useCallback((message, variant = 'success') => {
+    setToast({ message, variant });
   }, []);
 
   useEffect(() => {
     if (!toast) return undefined;
-    const t = setTimeout(() => setToast(''), 2800);
+    const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Listen to browser back/forward
+  const loadWorkspaceData = useCallback(async (userProfile) => {
+    setDataLoading(true);
+    try {
+      const [fetchedDecks, fetchedExams, fetchedSubs, fetchedStudents] =
+        await Promise.all([
+          fetchFlashcardSets(),
+          fetchExams(),
+          fetchSubmissions({
+            role: userProfile.role,
+            studentId: userProfile.id,
+          }),
+          userProfile.role === 'teacher' ? fetchStudents() : Promise.resolve([]),
+        ]);
+
+      setDecks(fetchedDecks);
+      setExams(fetchedExams);
+      setSubmissions(fetchedSubs);
+      setStudents(fetchedStudents);
+
+      // Mở thẳng bài tập nếu người dùng vào từ link giao bài (?type=...&id=...)
+      const fromUrl = readUrlAssignment();
+      if (fromUrl) {
+        if (
+          fromUrl.type === 'flashcard' &&
+          fetchedDecks.some((d) => String(d.id) === String(fromUrl.id))
+        ) {
+          setActiveSession({
+            type: 'flashcard',
+            id: fromUrl.id,
+            studentName: userProfile.full_name || userProfile.username,
+          });
+        } else if (
+          fromUrl.type === 'exam' &&
+          fetchedExams.some((e) => String(e.id) === String(fromUrl.id))
+        ) {
+          setActiveSession({
+            type: 'exam',
+            id: fromUrl.id,
+            studentName: userProfile.full_name || userProfile.username,
+          });
+        }
+      }
+    } catch (err) {
+      showToast(
+        err?.message || 'Không thể tải dữ liệu từ Supabase.',
+        'error'
+      );
+    } finally {
+      setDataLoading(false);
+    }
+  }, [showToast]);
+
+  const verifyAndLoadSession = useCallback(
+    async (session) => {
+      if (!session?.user) {
+        setProfile(null);
+        setActiveSession(null);
+        setDecks([]);
+        setExams([]);
+        setSubmissions([]);
+        setStudents([]);
+        setAuthLoading(false);
+        return;
+      }
+
+      try {
+        const userProfile = await fetchProfile(session.user.id);
+
+        if (!userProfile) {
+          await supabase.auth.signOut();
+          setProfile(null);
+          setAuthError(
+            'Không tìm thấy hồ sơ người dùng. Vui lòng liên hệ Trang Sensei.'
+          );
+          setAuthLoading(false);
+          return;
+        }
+
+        // Kiểm tra trạng thái khóa tài khoản
+        if (userProfile.is_active === false) {
+          await supabase.auth.signOut();
+          setProfile(null);
+          setAuthError(LOCKED_ACCOUNT_MESSAGE);
+          setAuthLoading(false);
+          return;
+        }
+
+        setAuthError('');
+        setProfile(userProfile);
+        setAuthLoading(false);
+        await loadWorkspaceData(userProfile);
+      } catch (err) {
+        await supabase.auth.signOut();
+        setProfile(null);
+        setAuthError(
+          err?.message ||
+            'Không thể xác minh tài khoản. Vui lòng đăng nhập lại.'
+        );
+        setAuthLoading(false);
+      }
+    },
+    [loadWorkspaceData]
+  );
+
+  // Khởi tạo phiên đăng nhập & lắng nghe thay đổi Auth
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      return undefined;
+    }
+
+    let mounted = true;
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (mounted) {
+        verifyAndLoadSession(session);
+      }
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (mounted) {
+        verifyAndLoadSession(session);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, [verifyAndLoadSession]);
+
+  // Hỗ trợ nút Back trên trình duyệt
   useEffect(() => {
     const onPopState = () => {
       const fromUrl = readUrlAssignment();
       if (!fromUrl) {
         setActiveSession(null);
-        setPendingAssignment(null);
       }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const handleOpenFlashcard = (deck) => {
-    setRole('student');
+  const handleSignOut = async () => {
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    setProfile(null);
     setActiveSession(null);
+    updateUrlQuery(null, null);
+  };
+
+  const handleOpenFlashcard = (deck) => {
+    if (!profile) return;
     updateUrlQuery('flashcard', deck.id);
-    setPendingAssignment({
+    setActiveSession({
       type: 'flashcard',
       id: deck.id,
-      title: deck.title,
-      level: deck.level,
-      count: deck.cards.length,
+      studentName: profile.full_name || profile.username,
     });
   };
 
   const handleOpenExam = (exam) => {
-    setRole('student');
-    setActiveSession(null);
+    if (!profile) return;
     updateUrlQuery('exam', exam.id);
-    setPendingAssignment({
+    setActiveSession({
       type: 'exam',
       id: exam.id,
-      title: exam.title,
-      level: exam.level,
-      count: exam.questionIds.length,
-      durationMinutes: exam.durationMinutes,
+      studentName: profile.full_name || profile.username,
     });
-  };
-
-  const handleConfirmName = (enteredName) => {
-    setStudentName(enteredName);
-    saveLastStudentName(enteredName);
-    if (pendingAssignment) {
-      setActiveSession({
-        type: pendingAssignment.type,
-        id: pendingAssignment.id,
-        studentName: enteredName,
-      });
-      setPendingAssignment(null);
-    }
-  };
-
-  const handleCancelModal = () => {
-    setPendingAssignment(null);
-    updateUrlQuery(null, null);
   };
 
   const handleExitSession = () => {
@@ -159,49 +253,134 @@ export function App() {
     updateUrlQuery(null, null);
   };
 
-  const handleSwitchRole = (nextRole) => {
-    setRole(nextRole);
-    setActiveSession(null);
-    setPendingAssignment(null);
-    updateUrlQuery(null, null);
+  const handleSaveResult = useCallback(
+    async (record) => {
+      if (!profile) return;
+      try {
+        const saved = await createSubmission(record, profile.id);
+        setSubmissions((prev) => [saved, ...prev]);
+        showToast('Đã lưu kết quả làm bài lên hệ thống!');
+      } catch (err) {
+        showToast(
+          err?.message || 'Lưu kết quả chưa thành công. Vui lòng thử lại.',
+          'error'
+        );
+      }
+    },
+    [profile, showToast]
+  );
+
+  const handleCreateDeck = async (deckPayload) => {
+    if (!profile) return null;
+    try {
+      const saved = await createFlashcardSet(deckPayload, profile.id);
+      setDecks((prev) => [saved, ...prev]);
+      showToast(`Đã lưu bộ Flashcard "${saved.title}" lên Supabase!`);
+      return saved;
+    } catch (err) {
+      showToast(err?.message || 'Không thể tạo bộ Flashcard.', 'error');
+      return null;
+    }
   };
 
-  const handleGoHome = () => {
-    setActiveSession(null);
-    setPendingAssignment(null);
-    updateUrlQuery(null, null);
+  const handleCreateExam = async (examPayload) => {
+    if (!profile) return null;
+    try {
+      const saved = await createExam(examPayload, profile.id);
+      setExams((prev) => [saved, ...prev]);
+      showToast(`Đã lưu đề thi "${saved.title}" lên Supabase!`);
+      return saved;
+    } catch (err) {
+      showToast(err?.message || 'Không thể tạo đề thi.', 'error');
+      return null;
+    }
   };
 
-  const handleSaveResult = useCallback((record) => {
-    setResults((prev) => {
-      const next = [record, ...prev];
-      saveResults(next);
-      return next;
-    });
-  }, []);
-
-  const handleCreateDeck = (newDeck) => {
-    setDecks((prev) => {
-      const next = [newDeck, ...prev];
-      saveDecks(next);
-      return next;
-    });
-    showToast(`Đã tạo bộ Flashcard "${newDeck.title}"!`);
+  const handleSeedDemo = async () => {
+    if (!profile) return;
+    try {
+      const seeded = await seedDemoData(profile.id);
+      setDecks((prev) => [...seeded.decks, ...prev]);
+      setExams((prev) => [...seeded.exams, ...prev]);
+      showToast(
+        `Đã nạp ${seeded.decks.length} bộ Flashcard và ${seeded.exams.length} đề thi mẫu (N5–N3)!`
+      );
+    } catch (err) {
+      showToast(err?.message || 'Không thể nạp dữ liệu mẫu.', 'error');
+    }
   };
 
-  const handleCreateExam = (newExam) => {
-    setExams((prev) => {
-      const next = [newExam, ...prev];
-      saveExams(next);
-      return next;
+  const handleExportBackup = () => {
+    downloadJsonBackup({
+      exportedAt: new Date().toISOString(),
+      exportedBy: profile?.full_name || profile?.username || 'teacher',
+      flashcard_sets: decks,
+      exams,
+      submissions,
+      students,
     });
-    showToast(`Đã tạo đề thi "${newExam.title}"!`);
+    showToast('Đã tải xuống file sao lưu JSON thành công!');
+  };
+
+  const handleCreateStudent = async ({ fullName, username, password }) => {
+    const res = await callManageStudentApi({
+      action: 'create',
+      fullName,
+      username,
+      password,
+    });
+    if (res.student) {
+      setStudents((prev) => [res.student, ...prev]);
+      showToast(`Đã cấp tài khoản cho học viên ${res.student.full_name}!`);
+      return res.student;
+    }
+    return null;
+  };
+
+  const handleToggleStudentStatus = async (studentId, nextActive) => {
+    try {
+      const res = await callManageStudentApi({
+        action: 'toggle_status',
+        studentId,
+        isActive: nextActive,
+      });
+      if (res.student) {
+        setStudents((prev) =>
+          prev.map((st) => (st.id === studentId ? res.student : st))
+        );
+        showToast(
+          nextActive
+            ? `Đã mở khóa tài khoản ${res.student.full_name}.`
+            : `Đã tạm khóa tài khoản ${res.student.full_name} (giữ nguyên lịch sử điểm).`
+        );
+      }
+    } catch (err) {
+      showToast(
+        err?.message || 'Không thể cập nhật trạng thái học viên.',
+        'error'
+      );
+    }
+  };
+
+  const handleResetStudentPassword = async (studentId, newPassword) => {
+    try {
+      await callManageStudentApi({
+        action: 'reset_password',
+        studentId,
+        newPassword,
+      });
+      showToast('Đã đặt lại mật khẩu mới cho học viên!');
+      return true;
+    } catch (err) {
+      showToast(err?.message || 'Không thể đặt lại mật khẩu.', 'error');
+      return false;
+    }
   };
 
   const handleCopyLink = async (type, id) => {
     const link = buildAssignmentLink(type, id);
     await copyTextToClipboard(link);
-    showToast('Đã copy link giao bài! Dán sang tab mới để vào làm bài ngay.');
+    showToast('Đã copy link giao bài!');
   };
 
   const handleCopyZalo = async (item) => {
@@ -210,18 +389,10 @@ export function App() {
     showToast('Đã copy lời nhắn giao bài kèm link để gửi nhóm Zalo!');
   };
 
-  const handleResetDemo = () => {
-    const fresh = resetAllDemoData();
-    setDecks(fresh.decks);
-    setExams(fresh.exams);
-    setResults(fresh.results);
-    showToast('Đã khôi phục toàn bộ dữ liệu mẫu ban đầu.');
-  };
-
   const activeDeck = useMemo(
     () =>
       activeSession?.type === 'flashcard'
-        ? decks.find((d) => d.id === activeSession.id)
+        ? decks.find((d) => String(d.id) === String(activeSession.id))
         : null,
     [activeSession, decks]
   );
@@ -229,33 +400,63 @@ export function App() {
   const activeExam = useMemo(
     () =>
       activeSession?.type === 'exam'
-        ? exams.find((e) => e.id === activeSession.id)
+        ? exams.find((e) => String(e.id) === String(activeSession.id))
         : null,
     [activeSession, exams]
   );
 
   const previousWrongForActiveDeck = useMemo(() => {
-    if (!activeDeck || !activeSession) return [];
-    const matchedResults = results.filter(
-      (r) =>
-        r.assignmentType === 'flashcard' &&
-        r.assignmentId === activeDeck.id &&
-        r.studentName.toLowerCase() === activeSession.studentName.toLowerCase()
+    if (!activeDeck || !profile) return [];
+    const matched = submissions.filter(
+      (s) =>
+        s.assignmentType === 'flashcard' &&
+        String(s.assignmentId) === String(activeDeck.id) &&
+        s.studentId === profile.id
     );
-    return matchedResults.flatMap((r) => r.wrongWords || []);
-  }, [activeDeck, activeSession, results]);
+    return matched.flatMap((s) => s.wrongWords || []);
+  }, [activeDeck, profile, submissions]);
+
+  // Màn hình chờ kiểm tra phiên đăng nhập
+  if (authLoading) {
+    return (
+      <div className="min-h-screen washi-dots flex flex-col items-center justify-center p-6 text-[#2C3531]">
+        <Loader2 className="w-8 h-8 text-[#4A7C59] animate-spin mb-3" />
+        <p className="font-jp font-semibold text-sm text-[#6B726E]">
+          Đang mở sổ tay Trang Sensei...
+        </p>
+      </div>
+    );
+  }
+
+  // Chưa đăng nhập -> Hiển thị màn hình Login
+  if (!profile) {
+    return (
+      <LoginView
+        externalError={authError}
+        onClearExternalError={() => setAuthError('')}
+      />
+    );
+  }
+
+  const isTeacher = profile.role === 'teacher';
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF7F2] text-[#2C3531]">
       <Header
-        role={role}
-        onSwitchRole={handleSwitchRole}
-        onGoHome={handleGoHome}
-        studentName={studentName}
+        profile={profile}
+        onGoHome={handleExitSession}
+        onSignOut={handleSignOut}
       />
 
       <main className="flex-1 washi-dots">
-        {activeDeck ? (
+        {dataLoading ? (
+          <div className="max-w-4xl mx-auto px-4 py-20 text-center">
+            <Loader2 className="w-8 h-8 text-[#4A7C59] animate-spin mx-auto mb-3" />
+            <p className="text-sm text-[#6B726E]">
+              Đang tải dữ liệu lớp học từ Supabase...
+            </p>
+          </div>
+        ) : activeDeck ? (
           <FlashcardSession
             key={activeDeck.id}
             deck={activeDeck}
@@ -273,24 +474,32 @@ export function App() {
             onSaveResult={handleSaveResult}
             onExit={handleExitSession}
           />
-        ) : role === 'teacher' ? (
+        ) : isTeacher ? (
           <TeacherView
             decks={decks}
             exams={exams}
             questionBank={QUESTION_BANK}
-            results={results}
+            results={submissions}
+            students={students}
             onCreateDeck={handleCreateDeck}
             onCreateExam={handleCreateExam}
             onCopyLink={handleCopyLink}
             onCopyZalo={handleCopyZalo}
             onPreviewFlashcard={handleOpenFlashcard}
             onPreviewExam={handleOpenExam}
-            onResetDemo={handleResetDemo}
+            onSeedDemo={handleSeedDemo}
+            onExportBackup={handleExportBackup}
+            onCreateStudent={handleCreateStudent}
+            onToggleStudentStatus={handleToggleStudentStatus}
+            onResetStudentPassword={handleResetStudentPassword}
+            onShowToast={showToast}
           />
         ) : (
           <StudentView
+            profile={profile}
             decks={decks}
             exams={exams}
+            submissions={submissions}
             onSelectFlashcard={handleOpenFlashcard}
             onSelectExam={handleOpenExam}
             onCopyLink={handleCopyLink}
@@ -300,25 +509,26 @@ export function App() {
 
       <footer className="border-t border-[#E6E0D4] bg-[#FAF7F2] py-5 text-center text-xs text-[#6B726E]">
         <div className="max-w-6xl mx-auto px-4">
-          <span className="font-jp font-bold text-[#4A7C59]">Trang Sensei</span> — Sổ tay học tiếng Nhật &amp; Luyện thi JLPT (N5 – N1) • Dữ liệu lưu trực tiếp trên trình duyệt của bạn.
+          <span className="font-jp font-bold text-[#4A7C59]">Trang Sensei</span>{' '}
+          — Sổ tay học tiếng Nhật &amp; Luyện thi JLPT (N5 – N1)
         </div>
       </footer>
 
-      {/* Quizizz/Azota-style Student Name Entry Modal */}
-      {pendingAssignment && (
-        <NameEntryModal
-          assignment={pendingAssignment}
-          defaultName={studentName}
-          onConfirm={handleConfirmName}
-          onCancel={handleCancelModal}
-        />
-      )}
-
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 max-w-sm bg-[#2C3531] text-[#FAF7F2] px-4 py-3 rounded-xl shadow-lg flex items-center gap-2.5 text-sm font-medium border border-[#4A7C59]">
-          <CheckCircle2 className="w-4 h-4 text-[#8BC39A] shrink-0" />
-          <span>{toast}</span>
+        <div
+          className={`fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 rounded-xl shadow-lg flex items-center gap-2.5 text-sm font-medium border ${
+            toast.variant === 'error'
+              ? 'bg-[#FDF0EC] text-[#B54C35] border-[#F0CBC4]'
+              : 'bg-[#2C3531] text-[#FAF7F2] border-[#4A7C59]'
+          }`}
+        >
+          {toast.variant === 'error' ? (
+            <AlertCircle className="w-4 h-4 text-[#E07A5F] shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-[#8BC39A] shrink-0" />
+          )}
+          <span>{toast.message}</span>
         </div>
       )}
     </div>

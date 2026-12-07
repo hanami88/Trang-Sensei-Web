@@ -1,6 +1,8 @@
-import { BookOpen, GraduationCap, UserCheck } from 'lucide-react';
+import { BookOpen, GraduationCap, LogOut, ShieldCheck } from 'lucide-react';
 
-export function Header({ role, onSwitchRole, onGoHome, studentName }) {
+export function Header({ profile, onGoHome, onSignOut }) {
+  const isTeacher = profile?.role === 'teacher';
+
   return (
     <header className="sticky top-0 z-30 bg-[#FAF7F2]/95 backdrop-blur-sm border-b border-[#E6E0D4]">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
@@ -28,50 +30,42 @@ export function Header({ role, onSwitchRole, onGoHome, studentName }) {
           </div>
         </button>
 
-        {/* Right Controls */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          {studentName && role === 'student' && (
-            <span className="hidden md:inline-flex items-center gap-1.5 text-xs font-medium text-[#4A7C59] bg-[#EDF4EE] border border-[#C6DFCD] px-3 py-1.5 rounded-full">
-              <UserCheck className="w-3.5 h-3.5" />
-              {studentName}
-            </span>
-          )}
+        {/* Right Controls: User Profile Badge + Logout */}
+        {profile && (
+          <div className="flex items-center gap-2 sm:gap-3">
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-[#E6E0D4] shadow-2xs">
+              {isTeacher ? (
+                <ShieldCheck className="w-4 h-4 text-[#4A7C59] shrink-0" />
+              ) : (
+                <GraduationCap className="w-4 h-4 text-[#E07A5F] shrink-0" />
+              )}
+              <div className="flex items-center gap-1.5 text-xs sm:text-sm">
+                <span className="font-semibold text-[#2C3531] max-w-[120px] sm:max-w-[180px] truncate">
+                  {profile.full_name || profile.username}
+                </span>
+                <span
+                  className={`hidden sm:inline-block text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                    isTeacher
+                      ? 'bg-[#EDF4EE] text-[#356244]'
+                      : 'bg-[#FDF0EC] text-[#B54C35]'
+                  }`}
+                >
+                  {isTeacher ? 'Giáo viên' : 'Học viên'}
+                </span>
+              </div>
+            </div>
 
-          {/* Role Toggle Pill */}
-          <div
-            className="inline-flex items-center p-1 rounded-full bg-[#EFEAE0] border border-[#E6E0D4]"
-            role="tablist"
-            aria-label="Chuyển đổi vai trò"
-          >
             <button
               type="button"
-              role="tab"
-              aria-selected={role === 'student'}
-              onClick={() => onSwitchRole('student')}
-              className={`flex items-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-full text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-                role === 'student'
-                  ? 'bg-[#FFFFFF] text-[#4A7C59] shadow-sm border border-[#E6E0D4]'
-                  : 'text-[#6B726E] hover:text-[#2C3531]'
-              }`}
+              onClick={onSignOut}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-white hover:bg-[#FDF0EC] text-[#6B726E] hover:text-[#B54C35] border border-[#E6E0D4] hover:border-[#F0CBC4] text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+              title="Đăng xuất"
             >
-              <GraduationCap className="w-4 h-4" />
-              <span>Góc Học Viên</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={role === 'teacher'}
-              onClick={() => onSwitchRole('teacher')}
-              className={`flex items-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-full text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-                role === 'teacher'
-                  ? 'bg-[#4A7C59] text-white shadow-sm'
-                  : 'text-[#6B726E] hover:text-[#2C3531]'
-              }`}
-            >
-              <span>Góc Trang Sensei</span>
+              <LogOut className="w-4 h-4" />
+              <span className="hidden sm:inline">Đăng xuất</span>
             </button>
           </div>
-        </div>
+        )}
       </div>
     </header>
   );

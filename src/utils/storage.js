@@ -1,101 +1,3 @@
-import {
-  INITIAL_EXAMS,
-  INITIAL_FLASHCARD_DECKS,
-  INITIAL_RESULTS,
-} from '../data/mockData';
-
-const STORAGE_KEYS = {
-  DECKS: 'trang_sensei_decks_v1',
-  EXAMS: 'trang_sensei_exams_v1',
-  RESULTS: 'trang_sensei_results_v1',
-  STUDENT_NAME: 'trang_sensei_last_student_name_v1',
-};
-
-function safeRead(key, fallback) {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw);
-    return parsed ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function safeWrite(key, value) {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota errors in private browsing
-  }
-}
-
-export function loadDecks() {
-  const existing = safeRead(STORAGE_KEYS.DECKS, null);
-  if (existing && Array.isArray(existing) && existing.length > 0) {
-    return existing;
-  }
-  safeWrite(STORAGE_KEYS.DECKS, INITIAL_FLASHCARD_DECKS);
-  return INITIAL_FLASHCARD_DECKS;
-}
-
-export function saveDecks(decks) {
-  safeWrite(STORAGE_KEYS.DECKS, decks);
-}
-
-export function loadExams() {
-  const existing = safeRead(STORAGE_KEYS.EXAMS, null);
-  if (existing && Array.isArray(existing) && existing.length > 0) {
-    return existing;
-  }
-  safeWrite(STORAGE_KEYS.EXAMS, INITIAL_EXAMS);
-  return INITIAL_EXAMS;
-}
-
-export function saveExams(exams) {
-  safeWrite(STORAGE_KEYS.EXAMS, exams);
-}
-
-export function loadResults() {
-  const existing = safeRead(STORAGE_KEYS.RESULTS, null);
-  if (existing && Array.isArray(existing)) {
-    return existing;
-  }
-  safeWrite(STORAGE_KEYS.RESULTS, INITIAL_RESULTS);
-  return INITIAL_RESULTS;
-}
-
-export function saveResults(results) {
-  safeWrite(STORAGE_KEYS.RESULTS, results);
-}
-
-export function loadLastStudentName() {
-  try {
-    return window.localStorage.getItem(STORAGE_KEYS.STUDENT_NAME) || '';
-  } catch {
-    return '';
-  }
-}
-
-export function saveLastStudentName(name) {
-  try {
-    window.localStorage.setItem(STORAGE_KEYS.STUDENT_NAME, name);
-  } catch {
-    // Ignore
-  }
-}
-
-export function resetAllDemoData() {
-  safeWrite(STORAGE_KEYS.DECKS, INITIAL_FLASHCARD_DECKS);
-  safeWrite(STORAGE_KEYS.EXAMS, INITIAL_EXAMS);
-  safeWrite(STORAGE_KEYS.RESULTS, INITIAL_RESULTS);
-  return {
-    decks: INITIAL_FLASHCARD_DECKS,
-    exams: INITIAL_EXAMS,
-    results: INITIAL_RESULTS,
-  };
-}
-
 export function buildAssignmentLink(type, id) {
   const url = new URL(window.location.href);
   url.search = `?type=${encodeURIComponent(type)}&id=${encodeURIComponent(id)}`;
@@ -105,15 +7,24 @@ export function buildAssignmentLink(type, id) {
 
 export function buildZaloMessage({ type, id, title, level }) {
   const link = buildAssignmentLink(type, id);
-  const typeLabel = type === 'flashcard' ? 'bộ Flashcard từ vựng' : 'đề luyện thi JLPT';
-  return `Chào cả lớp mình ơi! 🌸\nTrang Sensei vừa giao ${typeLabel} [${level}] "${title}" rồi nhé.\nCác bạn bấm vào link bên dưới, nhập tên mình rồi làm bài luôn (không cần đăng nhập nha):\n👉 ${link}\nCố gắng hoàn thành trước buổi học tới nhé! がんばってね! 💪`;
+  const typeLabel =
+    type === 'flashcard' ? 'bộ Flashcard từ vựng' : 'đề luyện thi JLPT';
+  return `Chào cả lớp mình ơi! 🌸\nTrang Sensei vừa giao ${typeLabel} [${level}] "${title}" rồi nhé.\nCác bạn bấm vào link bên dưới, đăng nhập tài khoản lớp rồi làm bài nha:\n👉 ${link}\nCố gắng hoàn thành trước buổi học tới nhé! がんばってね! 💪`;
+}
+
+export function buildStudentCredentialsMessage({ fullName, username, password }) {
+  const appUrl = `${window.location.origin}${window.location.pathname}`;
+  const passLine = password
+    ? `• Mật khẩu: ${password}\n`
+    : '• Mật khẩu: (như cô đã cấp / vừa đổi)\n';
+  return `Chào ${fullName} nhé! 🌸\nTrang Sensei gửi em thông tin đăng nhập vào lớp học tiếng Nhật:\n👉 Link học: ${appUrl}\n• Tên đăng nhập: ${username}\n${passLine}Em đăng nhập để luyện Flashcard và làm bài tập mỗi ngày nha! がんばってね! 🍵`;
 }
 
 export function formatTimestamp(date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
-    date.getHours()
-  )}:${pad(date.getMinutes())}`;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+    date.getDate()
+  )} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export function formatDuration(seconds) {
@@ -169,4 +80,19 @@ export async function copyTextToClipboard(text) {
   } catch {
     return false;
   }
+}
+
+export function downloadJsonBackup(payload) {
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: 'application/json;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `trang-sensei-backup-${dateStr}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
