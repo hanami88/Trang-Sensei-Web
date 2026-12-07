@@ -24,12 +24,29 @@ create table if not exists public.flashcard_sets (
   created_at timestamptz not null default now()
 );
 
--- 3. Bảng exams
+-- 3. Bảng questions (Ngân hàng câu hỏi JLPT - chỉ Giáo viên truy cập)
+create table if not exists public.questions (
+  id uuid primary key default gen_random_uuid(),
+  level text not null check (level in ('N5', 'N4', 'N3', 'N2', 'N1')),
+  skill text not null check (skill in ('vocab', 'grammar', 'reading', 'listening')),
+  question_type text not null,
+  lesson_tag text default '',
+  passage text default '',
+  content text not null,
+  options jsonb not null default '[]'::jsonb,
+  correct_index integer not null check (correct_index between 0 and 3),
+  explanation text default '',
+  created_at timestamptz not null default now()
+);
+
+-- 4. Bảng exams (lưu snapshot câu hỏi vào cột questions jsonb)
 create table if not exists public.exams (
   id uuid primary key default gen_random_uuid(),
   title text not null,
+  description text default '',
   level text not null default 'N5',
   duration_minutes integer not null default 15,
+  questions jsonb not null default '[]'::jsonb,
   question_ids jsonb not null default '[]'::jsonb,
   created_by uuid references public.profiles(id) on delete set null,
   created_at timestamptz not null default now()
@@ -68,8 +85,15 @@ $$;
 -- Bật Row Level Security (RLS)
 alter table public.profiles enable row level security;
 alter table public.flashcard_sets enable row level security;
+alter table public.questions enable row level security;
 alter table public.exams enable row level security;
 alter table public.submissions enable row level security;
+
+-- Policies cho questions (chỉ giáo viên quản lý kho câu hỏi)
+create policy "Only teachers can manage questions"
+  on public.questions for all
+  using (public.is_teacher())
+  with check (public.is_teacher());
 
 -- Policies cho profiles
 create policy "Users can view own profile"

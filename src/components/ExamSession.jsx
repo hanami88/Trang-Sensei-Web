@@ -4,38 +4,64 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  Loader2,
   MessageCircleHeart,
   RotateCcw,
   Send,
   XCircle,
 } from 'lucide-react';
 import { JLPT_LEVELS } from '../data/mockData';
+import { getQuestionTypeLabel } from '../data/questionMeta';
 import { formatDuration, formatTimestamp } from '../utils/storage';
 import { DarumaIllustration, ManekiNekoIllustration } from './Illustrations';
+import { QuestionText } from './QuestionText';
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 
+function normalizeExamQuestion(q, idx) {
+  return {
+    id: q.id || `snap-${idx}`,
+    content: q.content || q.question || '',
+    passage: q.passage || '',
+    question_type: q.question_type || '',
+    category: q.question_type
+      ? getQuestionTypeLabel(q.question_type)
+      : q.category || 'Tổng hợp',
+    options: Array.isArray(q.options) ? q.options : [],
+    correctIndex: Number.isInteger(q.correct_index)
+      ? q.correct_index
+      : Number.isInteger(q.correctIndex)
+      ? q.correctIndex
+      : 0,
+    explanation: q.explanation || '',
+  };
+}
+
 export function ExamSession({
   exam,
-  questionBank,
+  questionBank = [],
   studentName,
   onSaveResult,
   onExit,
 }) {
   const levelInfo = JLPT_LEVELS[exam.level] || JLPT_LEVELS.N5;
 
-  const questions = useMemo(
-    () =>
-      exam.questionIds
-        .map((qid) => questionBank.find((q) => q.id === qid))
-        .filter(Boolean),
-    [exam.questionIds, questionBank]
-  );
+  // Đọc trực tiếp từ Snapshot exams.questions (KHÔNG truy vấn public.questions)
+  const questions = useMemo(() => {
+    if (Array.isArray(exam.questions) && exam.questions.length > 0) {
+      return exam.questions.map(normalizeExamQuestion);
+    }
+    return (exam.questionIds || [])
+      .map((qid) => questionBank.find((q) => q.id === qid))
+      .filter(Boolean)
+      .map(normalizeExamQuestion);
+  }, [exam.questions, exam.questionIds, questionBank]);
 
   const totalSeconds = (exam.durationMinutes || 10) * 60;
   const [secondsLeft, setSecondsLeft] = useState(totalSeconds);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedResult, setSubmittedResult] = useState(null);
   const startTimeRef = useRef(0);
   const hasSubmittedRef = useRef(false);
@@ -44,9 +70,10 @@ export function ExamSession({
     startTimeRef.current = Date.now();
   }, []);
 
-  const handleSubmit = useCallback(() => {
+  const handleSubmit = useCallback(async () => {
     if (hasSubmittedRef.current) return;
     hasSubmittedRef.current = true;
+    setIsSubmitting(true);
 
     let correctCount = 0;
     questions.forEach((q) => {
@@ -80,17 +107,21 @@ export function ExamSession({
       wrongWords: [],
     };
 
-    onSaveResult(record);
-    setSubmittedResult({
-      score,
-      correctCount,
-      totalCount: questions.length,
-      durationSeconds,
-    });
+    try {
+      await Promise.resolve(onSaveResult(record));
+    } finally {
+      setIsSubmitting(false);
+      setSubmittedResult({
+        score,
+        correctCount,
+        totalCount: questions.length,
+        durationSeconds,
+      });
+    }
   }, [answers, exam.id, exam.title, onSaveResult, questions, studentName]);
 
   useEffect(() => {
-    if (submittedResult) return undefined;
+    if (submittedResult || isSubmitting) return undefined;
     const timer = setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
@@ -102,7 +133,7 @@ export function ExamSession({
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [submittedResult, handleSubmit]);
+  }, [submittedResult, isSubmitting, handleSubmit]);
 
   const formatClock = (secs) => {
     const m = Math.floor(secs / 60);
@@ -116,6 +147,7 @@ export function ExamSession({
     setAnswers({});
     setCurrentIndex(0);
     setSecondsLeft(totalSeconds);
+    setIsSubmitting(false);
     setSubmittedResult(null);
   };
 
@@ -185,11 +217,16 @@ export function ExamSession({
             </div>
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={handleSubmit}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E07A5F] hover:bg-[#C9654B] text-white font-semibold text-sm shadow-sm cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E07A5F] hover:bg-[#C9654B] disabled:opacity-60 text-white font-semibold text-sm shadow-sm cursor-pointer disabled:cursor-not-allowed"
             >
-              <Send className="w-4 h-4" />
-              Nộp bài
+              {isSubmitting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Send className="w-4 h-4" />
+              )}
+              {isSubmitting ? 'Đang nộp...' : 'Nộp bài'}
             </button>
           </div>
         )}
@@ -273,7 +310,7 @@ export function ExamSession({
                       <span className="font-jp font-bold text-sm px-2.5 py-0.5 rounded-lg bg-[#FAF7F2] border border-[#E6E0D4] text-[#2C3531]">
                         Câu {idx + 1}
                       </span>
-                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#EDF4EE] text-[#4A7C59]">
+                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#EDF4EE] text-[#4A7C59] border border-[#C6DFCD]">
                         {q.category}
                       </span>
                     </div>
@@ -290,8 +327,14 @@ export function ExamSession({
                     )}
                   </div>
 
+                  {q.passage && (
+                    <div className="mb-3 p-3.5 rounded-xl bg-[#FAF7F2] border border-[#E6E0D4] font-jp text-sm text-[#2C3531] leading-relaxed whitespace-pre-wrap">
+                      <QuestionText text={q.passage} />
+                    </div>
+                  )}
+
                   <p className="font-jp text-base text-[#2C3531] font-medium leading-relaxed mb-4">
-                    {q.question}
+                    <QuestionText text={q.content} />
                   </p>
 
                   <div className="grid sm:grid-cols-2 gap-2.5 mb-4">
@@ -300,13 +343,15 @@ export function ExamSession({
                       const isPickedOpt = oIdx === chosen;
                       let optStyle = 'bg-[#FAF7F2] border-[#E6E0D4] text-[#6B726E]';
                       if (isRightOpt) {
-                        optStyle = 'bg-[#EDF4EE] border-[#4A7C59] text-[#2B5238] font-semibold';
+                        optStyle =
+                          'bg-[#EDF4EE] border-[#4A7C59] text-[#2B5238] font-semibold';
                       } else if (isPickedOpt) {
-                        optStyle = 'bg-[#FDF0EC] border-[#E07A5F] text-[#B54C35] font-semibold';
+                        optStyle =
+                          'bg-[#FDF0EC] border-[#E07A5F] text-[#B54C35] font-semibold';
                       }
                       return (
                         <div
-                          key={opt}
+                          key={`${q.id}-opt-${oIdx}`}
                           className={`p-3 rounded-xl border text-sm flex items-center gap-2.5 ${optStyle}`}
                         >
                           <span className="w-6 h-6 rounded-full bg-white border border-current flex items-center justify-center text-xs font-bold shrink-0">
@@ -318,16 +363,17 @@ export function ExamSession({
                     })}
                   </div>
 
-                  {/* Trang Sensei's Note */}
-                  <div className="p-4 rounded-xl bg-[#EDF4EE]/70 border border-[#C6DFCD] flex items-start gap-3">
-                    <MessageCircleHeart className="w-5 h-5 text-[#4A7C59] shrink-0 mt-0.5" />
-                    <div className="text-sm text-[#2C3531] leading-relaxed">
-                      <span className="font-bold text-[#356244]">
-                        Trang Sensei giải thích:{' '}
-                      </span>
-                      {q.explanation}
+                  {q.explanation && (
+                    <div className="p-4 rounded-xl bg-[#EDF4EE]/70 border border-[#C6DFCD] flex items-start gap-3">
+                      <MessageCircleHeart className="w-5 h-5 text-[#4A7C59] shrink-0 mt-0.5" />
+                      <div className="text-sm text-[#2C3531] leading-relaxed">
+                        <span className="font-bold text-[#356244]">
+                          Trang Sensei giải thích:{' '}
+                        </span>
+                        {q.explanation}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               );
             })}
@@ -338,17 +384,29 @@ export function ExamSession({
         <div className="grid lg:grid-cols-[1fr_280px] gap-6 items-start">
           {/* Question Area */}
           <div className="paper-card p-6 sm:p-8">
-            <div className="flex items-center justify-between gap-2 mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <span className="font-jp font-bold text-sm text-[#4A7C59]">
                 Câu {currentIndex + 1} / {questions.length}
               </span>
-              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[#FAF7F2] border border-[#E6E0D4] text-[#6B726E]">
+              <span
+                className={`text-xs font-bold px-3 py-1 rounded-full border ${
+                  currentQ.question_type === 'star_order'
+                    ? 'bg-[#FDF0EC] border-[#F0CBC4] text-[#B54C35]'
+                    : 'bg-[#EDF4EE] border-[#C6DFCD] text-[#356244]'
+                }`}
+              >
                 {currentQ.category}
               </span>
             </div>
 
+            {currentQ.passage && (
+              <div className="mb-4 p-4 rounded-xl bg-[#FAF7F2] border border-[#E6E0D4] font-jp text-sm sm:text-base text-[#2C3531] leading-relaxed whitespace-pre-wrap">
+                <QuestionText text={currentQ.passage} />
+              </div>
+            )}
+
             <p className="font-jp text-lg sm:text-xl text-[#2C3531] font-medium leading-relaxed mb-6">
-              {currentQ.question}
+              <QuestionText text={currentQ.content} />
             </p>
 
             <div className="space-y-3 mb-7">
@@ -356,12 +414,13 @@ export function ExamSession({
                 const isSelected = answers[currentQ.id] === idx;
                 return (
                   <button
-                    key={opt}
+                    key={`${currentQ.id}-ans-${idx}`}
                     type="button"
+                    disabled={isSubmitting}
                     onClick={() =>
                       setAnswers((prev) => ({ ...prev, [currentQ.id]: idx }))
                     }
-                    className={`w-full p-4 rounded-xl border-2 text-left flex items-center gap-3.5 transition-all cursor-pointer ${
+                    className={`w-full p-4 rounded-xl border-2 text-left flex items-center gap-3.5 transition-all cursor-pointer disabled:cursor-not-allowed ${
                       isSelected
                         ? 'bg-[#EDF4EE] border-[#4A7C59] text-[#2C3531]'
                         : 'bg-white border-[#E6E0D4] text-[#2C3531] hover:border-[#4A7C59]/60 hover:bg-[#FAF7F2]'
@@ -386,7 +445,7 @@ export function ExamSession({
             <div className="flex items-center justify-between pt-4 border-t border-[#E6E0D4]">
               <button
                 type="button"
-                disabled={currentIndex === 0}
+                disabled={currentIndex === 0 || isSubmitting}
                 onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#E6E0D4] bg-white hover:bg-[#FAF7F2] text-sm font-semibold text-[#2C3531] disabled:opacity-40 cursor-pointer disabled:cursor-default"
               >
@@ -397,6 +456,7 @@ export function ExamSession({
               {currentIndex + 1 < questions.length ? (
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   onClick={() =>
                     setCurrentIndex((i) => Math.min(questions.length - 1, i + 1))
                   }
@@ -408,11 +468,16 @@ export function ExamSession({
               ) : (
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   onClick={handleSubmit}
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#E07A5F] hover:bg-[#C9654B] text-white text-sm font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#E07A5F] hover:bg-[#C9654B] disabled:opacity-60 text-white text-sm font-semibold cursor-pointer disabled:cursor-not-allowed"
                 >
-                  <Send className="w-4 h-4" />
-                  Hoàn thành &amp; Nộp bài
+                  {isSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Send className="w-4 h-4" />
+                  )}
+                  {isSubmitting ? 'Đang nộp bài...' : 'Hoàn thành & Nộp bài'}
                 </button>
               )}
             </div>
@@ -429,7 +494,8 @@ export function ExamSession({
                 const isAnswered = answers[q.id] !== undefined;
                 let btnCls = 'bg-[#FAF7F2] text-[#6B726E] border-[#E6E0D4]';
                 if (isCurrent) {
-                  btnCls = 'bg-[#4A7C59] text-white border-[#4A7C59] ring-2 ring-[#4A7C59]/30';
+                  btnCls =
+                    'bg-[#4A7C59] text-white border-[#4A7C59] ring-2 ring-[#4A7C59]/30';
                 } else if (isAnswered) {
                   btnCls = 'bg-[#EDF4EE] text-[#356244] border-[#C6DFCD]';
                 }
@@ -437,6 +503,7 @@ export function ExamSession({
                   <button
                     key={q.id}
                     type="button"
+                    disabled={isSubmitting}
                     onClick={() => setCurrentIndex(idx)}
                     className={`h-10 rounded-xl border font-bold text-sm transition-all cursor-pointer ${btnCls}`}
                   >
@@ -463,10 +530,12 @@ export function ExamSession({
 
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={handleSubmit}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#E07A5F] hover:bg-[#C9654B] text-white font-semibold text-sm shadow-sm cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl bg-[#E07A5F] hover:bg-[#C9654B] disabled:opacity-60 text-white font-semibold text-sm shadow-sm cursor-pointer disabled:cursor-not-allowed"
             >
-              Nộp bài ngay
+              {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              {isSubmitting ? 'Đang nộp bài...' : 'Nộp bài ngay'}
             </button>
           </aside>
         </div>

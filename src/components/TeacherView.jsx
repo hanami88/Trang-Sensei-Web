@@ -11,19 +11,28 @@ import {
   Database,
   Download,
   KeyRound,
+  Layers,
   Link2,
   Loader2,
   Lock,
   MessageSquareShare,
   Play,
   Plus,
+  Shuffle,
   Unlock,
   UserPlus,
   Users,
   Volume2,
   X,
 } from 'lucide-react';
-import { JLPT_LEVELS, QUESTION_CATEGORIES } from '../data/mockData';
+import { JLPT_LEVELS } from '../data/mockData';
+import {
+  getQuestionTypeLabel,
+  getQuestionTypesBySkill,
+  getSkillLabel,
+  PRIMARY_SKILL_LIST,
+  SKILLS,
+} from '../data/questionMeta';
 import {
   buildStudentCredentialsMessage,
   buildZaloMessage,
@@ -32,6 +41,8 @@ import {
   speakJapanese,
 } from '../utils/storage';
 import { ManekiNekoIllustration } from './Illustrations';
+import { QuestionBankTab } from './QuestionBankTab';
+import { QuestionText } from './QuestionText';
 
 const LEVEL_LIST = ['N5', 'N4', 'N3', 'N2', 'N1'];
 
@@ -53,11 +64,16 @@ function generateSimplePassword() {
 export function TeacherView({
   decks,
   exams,
-  questionBank,
+  questions = [],
   results,
   students,
   onCreateDeck,
   onCreateExam,
+  onCreateQuestion,
+  onUpdateQuestion,
+  onDeleteQuestion,
+  onBulkImportQuestions,
+  onSeedQuestions,
   onCopyLink,
   onCopyZalo,
   onPreviewFlashcard,
@@ -195,25 +211,51 @@ export function TeacherView({
     }
   };
 
-  // --- Exam Builder State ---
+  // --- Exam Builder State (reads from Supabase public.questions & saves snapshot) ---
   const [examTitle, setExamTitle] = useState('');
   const [examLevel, setExamLevel] = useState('N4');
   const [examDuration, setExamDuration] = useState(15);
-  const [bankLevelFilter, setBankLevelFilter] = useState('N4');
-  const [bankCategoryFilter, setBankCategoryFilter] = useState('ALL');
+  const [bankLevelFilter, setBankLevelFilter] = useState('ALL');
+  const [bankSkillFilter, setBankSkillFilter] = useState('ALL');
+  const [bankTypeFilter, setBankTypeFilter] = useState('ALL');
+  const [bankLessonFilter, setBankLessonFilter] = useState('ALL');
+  const [randomPickCount, setRandomPickCount] = useState(5);
   const [selectedQuestionIds, setSelectedQuestionIds] = useState([]);
   const [savingExam, setSavingExam] = useState(false);
   const [createdExam, setCreatedExam] = useState(null);
 
-  const filteredBank = useMemo(() => {
-    return questionBank.filter((q) => {
-      const matchLvl =
-        bankLevelFilter === 'ALL' || q.level === bankLevelFilter;
-      const matchCat =
-        bankCategoryFilter === 'ALL' || q.category === bankCategoryFilter;
-      return matchLvl && matchCat;
+  const bankLessonTags = useMemo(() => {
+    const set = new Set();
+    questions.forEach((q) => {
+      if (q.lesson_tag && q.lesson_tag.trim()) set.add(q.lesson_tag.trim());
     });
-  }, [questionBank, bankLevelFilter, bankCategoryFilter]);
+    return Array.from(set).sort();
+  }, [questions]);
+
+  const bankTypeOptions = useMemo(
+    () => getQuestionTypesBySkill(bankSkillFilter),
+    [bankSkillFilter]
+  );
+
+  const filteredBank = useMemo(() => {
+    return questions.filter((q) => {
+      if (bankLevelFilter !== 'ALL' && q.level !== bankLevelFilter) return false;
+      if (bankSkillFilter !== 'ALL' && q.skill !== bankSkillFilter) return false;
+      if (bankTypeFilter !== 'ALL' && q.question_type !== bankTypeFilter) {
+        return false;
+      }
+      if (bankLessonFilter !== 'ALL' && q.lesson_tag !== bankLessonFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    questions,
+    bankLevelFilter,
+    bankSkillFilter,
+    bankTypeFilter,
+    bankLessonFilter,
+  ]);
 
   const toggleQuestion = (qid) => {
     setSelectedQuestionIds((prev) =>
@@ -223,9 +265,9 @@ export function TeacherView({
 
   const handleSelectAllFiltered = () => {
     const filteredIds = filteredBank.map((q) => q.id);
-    const allSelected = filteredIds.every((id) =>
-      selectedQuestionIds.includes(id)
-    );
+    const allSelected =
+      filteredIds.length > 0 &&
+      filteredIds.every((id) => selectedQuestionIds.includes(id));
     if (allSelected) {
       setSelectedQuestionIds((prev) =>
         prev.filter((id) => !filteredIds.includes(id))
@@ -237,11 +279,33 @@ export function TeacherView({
     }
   };
 
+  const handleRandomPick = () => {
+    const count = Math.max(1, Number(randomPickCount) || 1);
+    if (filteredBank.length === 0) {
+      onShowToast?.('Không có câu hỏi nào trong bộ lọc để bốc ngẫu nhiên.', 'error');
+      return;
+    }
+    const shuffled = [...filteredBank];
+    for (let i = shuffled.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    const pickedIds = shuffled.slice(0, Math.min(count, shuffled.length)).map((q) => q.id);
+    setSelectedQuestionIds((prev) => Array.from(new Set([...prev, ...pickedIds])));
+    onShowToast?.(`Đã bốc ngẫu nhiên ${pickedIds.length} câu từ bộ lọc hiện tại!`);
+  };
+
   const handleCreateExamSubmit = async (e) => {
     e.preventDefault();
     if (!examTitle.trim() || selectedQuestionIds.length === 0 || savingExam) {
       return;
     }
+
+    const selectedQuestions = selectedQuestionIds
+      .map((qid) => questions.find((q) => q.id === qid))
+      .filter(Boolean);
+
+    if (selectedQuestions.length === 0) return;
 
     setSavingExam(true);
     try {
@@ -249,7 +313,7 @@ export function TeacherView({
         title: examTitle.trim(),
         level: examLevel,
         durationMinutes: Math.max(1, Number(examDuration) || 10),
-        questionIds: selectedQuestionIds,
+        questions: selectedQuestions,
       });
       if (saved) {
         setCreatedExam(saved);
@@ -410,12 +474,17 @@ export function TeacherView({
         </div>
       </div>
 
-      {/* 4 Sub-navigation Tabs */}
+      {/* 5 Sub-navigation Tabs */}
       <div className="flex flex-wrap gap-2">
         {[
           { id: 'dashboard', label: 'Tổng quan lớp', icon: BarChart3 },
-          { id: 'flashcards', label: 'Quản lý Flashcard', icon: BookOpen },
+          {
+            id: 'questions',
+            label: `Ngân hàng câu hỏi (${questions.length})`,
+            icon: Layers,
+          },
           { id: 'exams', label: 'Quản lý Đề thi', icon: ClipboardList },
+          { id: 'flashcards', label: 'Quản lý Flashcard', icon: BookOpen },
           {
             id: 'students',
             label: `Quản lý Học viên (${students.length})`,
@@ -737,6 +806,19 @@ export function TeacherView({
         </div>
       )}
 
+      {/* ==================== TAB 1.5: NGÂN HÀNG CÂU HỎI ==================== */}
+      {activeTab === 'questions' && (
+        <QuestionBankTab
+          questions={questions}
+          onCreateQuestion={onCreateQuestion}
+          onUpdateQuestion={onUpdateQuestion}
+          onDeleteQuestion={onDeleteQuestion}
+          onBulkImportQuestions={onBulkImportQuestions}
+          onSeedQuestions={onSeedQuestions}
+          onShowToast={onShowToast}
+        />
+      )}
+
       {/* ==================== TAB 2: QUẢN LÝ FLASHCARD ==================== */}
       {activeTab === 'flashcards' && (
         <div className="grid lg:grid-cols-[1.1fr_1fr] gap-6 items-start">
@@ -1010,103 +1092,193 @@ export function TeacherView({
               <div className="p-3.5 rounded-xl bg-[#FAF7F2] border border-[#E6E0D4] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-[#2C3531]">
-                    Thư viện câu hỏi (Đã chọn {selectedQuestionIds.length} câu)
+                    Kho câu hỏi Supabase (Đã chọn {selectedQuestionIds.length} câu • Đang lọc {filteredBank.length} câu)
                   </span>
-                  <button
-                    type="button"
-                    onClick={handleSelectAllFiltered}
-                    className="text-xs font-semibold text-[#4A7C59] hover:underline cursor-pointer"
-                  >
-                    Chọn / Bỏ chọn tất cả đang lọc
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setBankLevelFilter('ALL')}
-                    className={`px-2.5 py-1 rounded-full text-xs font-bold border cursor-pointer ${
-                      bankLevelFilter === 'ALL'
-                        ? 'bg-[#2C3531] text-white border-[#2C3531]'
-                        : 'bg-white text-[#6B726E] border-[#E6E0D4]'
-                    }`}
-                  >
-                    Tất cả cấp
-                  </button>
-                  {LEVEL_LIST.map((lvl) => {
-                    const info = JLPT_LEVELS[lvl];
-                    const active = bankLevelFilter === lvl;
-                    return (
+                  <div className="flex items-center gap-2">
+                    {selectedQuestionIds.length > 0 && (
                       <button
-                        key={lvl}
                         type="button"
-                        onClick={() => setBankLevelFilter(lvl)}
-                        className={`px-2.5 py-1 rounded-full text-xs font-bold border cursor-pointer ${
-                          active
-                            ? `${info.badgeBg} ${info.badgeText} ${info.border}`
-                            : 'bg-white text-[#6B726E] border-[#E6E0D4]'
-                        }`}
+                        onClick={() => setSelectedQuestionIds([])}
+                        className="text-xs font-semibold text-[#B54C35] hover:underline cursor-pointer"
                       >
-                        {lvl}
+                        Bỏ chọn hết
                       </button>
-                    );
-                  })}
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleSelectAllFiltered}
+                      className="text-xs font-semibold text-[#4A7C59] hover:underline cursor-pointer"
+                    >
+                      Chọn tất cả đang lọc
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap gap-1.5">
-                  {['ALL', ...QUESTION_CATEGORIES].map((cat) => (
+                {/* Bộ lọc: Cấp độ, Kỹ năng, Dạng bài, Bài học */}
+                <div className="grid sm:grid-cols-3 gap-2">
+                  <select
+                    value={bankSkillFilter}
+                    onChange={(e) => {
+                      setBankSkillFilter(e.target.value);
+                      setBankTypeFilter('ALL');
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E6E0D4] text-xs font-semibold text-[#2C3531]"
+                  >
+                    <option value="ALL">Mọi kỹ năng</option>
+                    {PRIMARY_SKILL_LIST.map((sk) => (
+                      <option key={sk} value={sk}>
+                        {SKILLS[sk].label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={bankTypeFilter}
+                    onChange={(e) => setBankTypeFilter(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E6E0D4] text-xs font-semibold text-[#2C3531]"
+                  >
+                    <option value="ALL">Mọi dạng bài</option>
+                    {bankTypeOptions.map((qt) => (
+                      <option key={qt.code} value={qt.code}>
+                        {qt.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={bankLessonFilter}
+                    onChange={(e) => setBankLessonFilter(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E6E0D4] text-xs font-semibold text-[#2C3531]"
+                  >
+                    <option value="ALL">Mọi bài học</option>
+                    {bankLessonTags.map((tag) => (
+                      <option key={tag} value={tag}>
+                        {tag}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-1.5">
                     <button
-                      key={cat}
                       type="button"
-                      onClick={() => setBankCategoryFilter(cat)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-medium border cursor-pointer ${
-                        bankCategoryFilter === cat
-                          ? 'bg-[#4A7C59] text-white border-[#4A7C59]'
+                      onClick={() => setBankLevelFilter('ALL')}
+                      className={`px-2.5 py-1 rounded-full text-xs font-bold border cursor-pointer ${
+                        bankLevelFilter === 'ALL'
+                          ? 'bg-[#2C3531] text-white border-[#2C3531]'
                           : 'bg-white text-[#6B726E] border-[#E6E0D4]'
                       }`}
                     >
-                      {cat === 'ALL' ? 'Mọi kỹ năng' : cat}
+                      Tất cả cấp
                     </button>
-                  ))}
+                    {LEVEL_LIST.map((lvl) => {
+                      const info = JLPT_LEVELS[lvl];
+                      const active = bankLevelFilter === lvl;
+                      return (
+                        <button
+                          key={lvl}
+                          type="button"
+                          onClick={() => setBankLevelFilter(lvl)}
+                          className={`px-2.5 py-1 rounded-full text-xs font-bold border cursor-pointer ${
+                            active
+                              ? `${info.badgeBg} ${info.badgeText} ${info.border}`
+                              : 'bg-white text-[#6B726E] border-[#E6E0D4]'
+                          }`}
+                        >
+                          {lvl}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Bốc ngẫu nhiên N câu */}
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={randomPickCount}
+                      onChange={(e) => setRandomPickCount(e.target.value)}
+                      className="w-14 px-2 py-1 rounded-lg bg-white border border-[#E6E0D4] text-xs font-bold text-center"
+                      aria-label="Số câu bốc ngẫu nhiên"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleRandomPick}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EDF4EE] hover:bg-[#DCECE0] text-[#356244] border border-[#C6DFCD] text-xs font-semibold cursor-pointer"
+                    >
+                      <Shuffle className="w-3.5 h-3.5" />
+                      Bốc ngẫu nhiên
+                    </button>
+                  </div>
                 </div>
 
                 <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
-                  {filteredBank.map((q) => {
-                    const checked = selectedQuestionIds.includes(q.id);
-                    const lvl = JLPT_LEVELS[q.level] || JLPT_LEVELS.N5;
-                    return (
-                      <label
-                        key={q.id}
-                        className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
-                          checked
-                            ? 'bg-[#EDF4EE] border-[#4A7C59]'
-                            : 'bg-white border-[#E6E0D4] hover:border-[#4A7C59]/40'
-                        }`}
+                  {questions.length === 0 ? (
+                    <div className="p-5 text-center bg-white rounded-xl border border-[#E6E0D4] space-y-2">
+                      <p className="text-xs text-[#6B726E]">
+                        Kho câu hỏi Supabase đang trống. Hãy sang tab{' '}
+                        <strong>Ngân hàng câu hỏi</strong> để nạp mẫu hoặc nhập Excel!
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('questions')}
+                        className="px-3 py-1.5 rounded-lg bg-[#4A7C59] text-white text-xs font-semibold cursor-pointer"
                       >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleQuestion(q.id)}
-                          className="mt-1 accent-[#4A7C59] w-4 h-4 shrink-0"
-                        />
-                        <div className="text-xs sm:text-sm">
-                          <div className="flex items-center gap-1.5 mb-1">
-                            <span
-                              className={`text-[10px] font-bold px-2 py-0.2 rounded-full border ${lvl.badgeBg} ${lvl.badgeText} ${lvl.border}`}
-                            >
-                              {q.level}
-                            </span>
-                            <span className="text-[11px] font-semibold text-[#6B726E]">
-                              {q.category}
-                            </span>
+                        Mở Ngân hàng câu hỏi
+                      </button>
+                    </div>
+                  ) : filteredBank.length === 0 ? (
+                    <p className="text-xs text-center text-[#6B726E] py-4 bg-white rounded-xl border border-[#E6E0D4]">
+                      Không có câu hỏi nào khớp với bộ lọc.
+                    </p>
+                  ) : (
+                    filteredBank.map((q) => {
+                      const checked = selectedQuestionIds.includes(q.id);
+                      const lvl = JLPT_LEVELS[q.level] || JLPT_LEVELS.N5;
+                      return (
+                        <label
+                          key={q.id}
+                          className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
+                            checked
+                              ? 'bg-[#EDF4EE] border-[#4A7C59]'
+                              : 'bg-white border-[#E6E0D4] hover:border-[#4A7C59]/40'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleQuestion(q.id)}
+                            className="mt-1 accent-[#4A7C59] w-4 h-4 shrink-0"
+                          />
+                          <div className="text-xs sm:text-sm min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.2 rounded-full border ${lvl.badgeBg} ${lvl.badgeText} ${lvl.border}`}
+                              >
+                                {q.level}
+                              </span>
+                              <span className="text-[11px] font-semibold text-[#4A7C59]">
+                                {getSkillLabel(q.skill)}
+                              </span>
+                              <span className="text-[11px] text-[#6B726E]">
+                                • {getQuestionTypeLabel(q.question_type)}
+                              </span>
+                              {q.lesson_tag && (
+                                <span className="text-[10px] bg-[#FAF7F2] px-1.5 py-0.2 rounded text-[#6B726E] border border-[#E6E0D4]">
+                                  {q.lesson_tag}
+                                </span>
+                              )}
+                            </div>
+                            <p className="font-jp text-[#2C3531] leading-snug">
+                              <QuestionText text={q.content} />
+                            </p>
                           </div>
-                          <p className="font-jp text-[#2C3531] leading-snug">
-                            {q.question}
-                          </p>
-                        </div>
-                      </label>
-                    );
-                  })}
+                        </label>
+                      );
+                    })
+                  )}
                 </div>
               </div>
 
@@ -1185,7 +1357,7 @@ export function TeacherView({
                           JLPT {exam.level}
                         </span>
                         <span className="text-xs text-[#6B726E]">
-                          {exam.questionIds.length} câu • {exam.durationMinutes} phút
+                          {exam.questions?.length || exam.questionIds?.length || 0} câu • {exam.durationMinutes} phút
                         </span>
                       </div>
                       <h3 className="font-jp font-bold text-base text-[#2C3531]">

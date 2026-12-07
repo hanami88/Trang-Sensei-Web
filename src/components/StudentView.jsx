@@ -327,7 +327,7 @@ export function StudentView({
                         <div className="flex items-center justify-between text-xs text-[#6B726E] pb-3 mb-3 border-b border-[#EFEAE0]">
                           <span className="inline-flex items-center gap-1">
                             <ClipboardList className="w-3.5 h-3.5 text-[#E07A5F]" />
-                            {exam.questionIds.length} câu hỏi
+                            {exam.questions?.length || exam.questionIds?.length || 0} câu hỏi
                           </span>
                           <span className="inline-flex items-center gap-1">
                             <Clock className="w-3.5 h-3.5 text-[#4A7C59]" />

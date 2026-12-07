@@ -9,16 +9,22 @@ import { TeacherView } from './components/TeacherView';
 import { QUESTION_BANK } from './data/mockData';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
+  bulkInsertQuestions,
   callManageStudentApi,
   createExam,
   createFlashcardSet,
+  createQuestion,
   createSubmission,
+  deleteQuestion,
   fetchExams,
   fetchFlashcardSets,
   fetchProfile,
+  fetchQuestions,
   fetchStudents,
   fetchSubmissions,
   seedDemoData,
+  seedSampleQuestions,
+  updateQuestion,
 } from './services/supabaseService';
 import {
   buildAssignmentLink,
@@ -60,6 +66,7 @@ export function App() {
   const [dataLoading, setDataLoading] = useState(false);
   const [decks, setDecks] = useState([]);
   const [exams, setExams] = useState([]);
+  const [questions, setQuestions] = useState([]);
   const [submissions, setSubmissions] = useState([]);
   const [students, setStudents] = useState([]);
 
@@ -79,21 +86,29 @@ export function App() {
   const loadWorkspaceData = useCallback(async (userProfile) => {
     setDataLoading(true);
     try {
-      const [fetchedDecks, fetchedExams, fetchedSubs, fetchedStudents] =
-        await Promise.all([
-          fetchFlashcardSets(),
-          fetchExams(),
-          fetchSubmissions({
-            role: userProfile.role,
-            studentId: userProfile.id,
-          }),
-          userProfile.role === 'teacher' ? fetchStudents() : Promise.resolve([]),
-        ]);
+      const isTeacherRole = userProfile.role === 'teacher';
+      const [
+        fetchedDecks,
+        fetchedExams,
+        fetchedSubs,
+        fetchedStudents,
+        fetchedQuestions,
+      ] = await Promise.all([
+        fetchFlashcardSets(),
+        fetchExams(),
+        fetchSubmissions({
+          role: userProfile.role,
+          studentId: userProfile.id,
+        }),
+        isTeacherRole ? fetchStudents() : Promise.resolve([]),
+        isTeacherRole ? fetchQuestions() : Promise.resolve([]),
+      ]);
 
       setDecks(fetchedDecks);
       setExams(fetchedExams);
       setSubmissions(fetchedSubs);
       setStudents(fetchedStudents);
+      setQuestions(fetchedQuestions);
 
       // Mở thẳng bài tập nếu người dùng vào từ link giao bài (?type=...&id=...)
       const fromUrl = readUrlAssignment();
@@ -135,6 +150,7 @@ export function App() {
         setActiveSession(null);
         setDecks([]);
         setExams([]);
+        setQuestions([]);
         setSubmissions([]);
         setStudents([]);
         setAuthLoading(false);
@@ -310,11 +326,70 @@ export function App() {
     }
   };
 
+  const handleCreateQuestion = async (payload) => {
+    try {
+      const saved = await createQuestion(payload);
+      setQuestions((prev) => [saved, ...prev]);
+      showToast('Đã thêm câu hỏi mới vào kho Supabase!');
+      return true;
+    } catch (err) {
+      showToast(err?.message || 'Không thể thêm câu hỏi.', 'error');
+      return false;
+    }
+  };
+
+  const handleUpdateQuestion = async (id, payload) => {
+    try {
+      const updated = await updateQuestion(id, payload);
+      setQuestions((prev) => prev.map((q) => (q.id === id ? updated : q)));
+      showToast('Đã cập nhật câu hỏi thành công!');
+      return true;
+    } catch (err) {
+      showToast(err?.message || 'Không thể cập nhật câu hỏi.', 'error');
+      return false;
+    }
+  };
+
+  const handleDeleteQuestion = async (id) => {
+    try {
+      await deleteQuestion(id);
+      setQuestions((prev) => prev.filter((q) => q.id !== id));
+      showToast('Đã xóa câu hỏi khỏi kho.');
+      return true;
+    } catch (err) {
+      showToast(err?.message || 'Không thể xóa câu hỏi.', 'error');
+      return false;
+    }
+  };
+
+  const handleBulkImportQuestions = async (validPayloads) => {
+    try {
+      const inserted = await bulkInsertQuestions(validPayloads, 50);
+      setQuestions((prev) => [...inserted, ...prev]);
+      showToast(`Đã nhập thành công ${inserted.length} câu hỏi vào kho Supabase!`);
+      return true;
+    } catch (err) {
+      showToast(err?.message || 'Nhập câu hỏi từ file chưa thành công.', 'error');
+      return false;
+    }
+  };
+
+  const handleSeedQuestions = async () => {
+    try {
+      const inserted = await seedSampleQuestions();
+      setQuestions((prev) => [...inserted, ...prev]);
+      showToast(`Đã nạp ${inserted.length} câu hỏi mẫu JLPT (N5–N1) vào kho!`);
+    } catch (err) {
+      showToast(err?.message || 'Không thể nạp câu hỏi mẫu.', 'error');
+    }
+  };
+
   const handleExportBackup = () => {
     downloadJsonBackup({
       exportedAt: new Date().toISOString(),
       exportedBy: profile?.full_name || profile?.username || 'teacher',
       flashcard_sets: decks,
+      questions,
       exams,
       submissions,
       students,
@@ -478,11 +553,16 @@ export function App() {
           <TeacherView
             decks={decks}
             exams={exams}
-            questionBank={QUESTION_BANK}
+            questions={questions}
             results={submissions}
             students={students}
             onCreateDeck={handleCreateDeck}
             onCreateExam={handleCreateExam}
+            onCreateQuestion={handleCreateQuestion}
+            onUpdateQuestion={handleUpdateQuestion}
+            onDeleteQuestion={handleDeleteQuestion}
+            onBulkImportQuestions={handleBulkImportQuestions}
+            onSeedQuestions={handleSeedQuestions}
             onCopyLink={handleCopyLink}
             onCopyZalo={handleCopyZalo}
             onPreviewFlashcard={handleOpenFlashcard}
