@@ -96,3 +96,29 @@ export function downloadJsonBackup(payload) {
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
+
+export function readDraft(key) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function writeDraft(key, value) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore quota/private mode errors
+  }
+}
+
+export function clearDraft(key) {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore
+  }
+}

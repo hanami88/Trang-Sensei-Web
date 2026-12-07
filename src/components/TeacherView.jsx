@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -36,15 +36,19 @@ import {
 import {
   buildStudentCredentialsMessage,
   buildZaloMessage,
+  clearDraft,
   copyTextToClipboard,
   formatDuration,
+  readDraft,
   speakJapanese,
+  writeDraft,
 } from '../utils/storage';
 import { ManekiNekoIllustration } from './Illustrations';
 import { QuestionBankTab } from './QuestionBankTab';
 import { QuestionText } from './QuestionText';
 
 const LEVEL_LIST = ['N5', 'N4', 'N3', 'N2', 'N1'];
+const EXAM_DRAFT_KEY = 'trang_sensei_draft_exam_v1';
 
 const SAMPLE_PASTE_TEXT = `図書館 | としょかん | Thư viện
 飛行機 | ひこうき | Máy bay
@@ -211,18 +215,52 @@ export function TeacherView({
     }
   };
 
-  // --- Exam Builder State (reads from Supabase public.questions & saves snapshot) ---
-  const [examTitle, setExamTitle] = useState('');
-  const [examLevel, setExamLevel] = useState('N4');
-  const [examDuration, setExamDuration] = useState(15);
+  // --- Exam Builder State (reads from Supabase public.questions & auto-saves draft) ---
+  const initialExamDraft = useMemo(() => readDraft(EXAM_DRAFT_KEY), []);
+  const [examTitle, setExamTitle] = useState(
+    () => initialExamDraft?.examTitle || ''
+  );
+  const [examLevel, setExamLevel] = useState(
+    () => initialExamDraft?.examLevel || 'N4'
+  );
+  const [examDuration, setExamDuration] = useState(
+    () => initialExamDraft?.examDuration ?? 15
+  );
   const [bankLevelFilter, setBankLevelFilter] = useState('ALL');
   const [bankSkillFilter, setBankSkillFilter] = useState('ALL');
   const [bankTypeFilter, setBankTypeFilter] = useState('ALL');
   const [bankLessonFilter, setBankLessonFilter] = useState('ALL');
   const [randomPickCount, setRandomPickCount] = useState(5);
-  const [selectedQuestionIds, setSelectedQuestionIds] = useState([]);
+  const [selectedQuestionIds, setSelectedQuestionIds] = useState(() =>
+    Array.isArray(initialExamDraft?.selectedQuestionIds)
+      ? initialExamDraft.selectedQuestionIds
+      : []
+  );
   const [savingExam, setSavingExam] = useState(false);
   const [createdExam, setCreatedExam] = useState(null);
+
+  const hasExamDraft =
+    examTitle.trim().length > 0 || selectedQuestionIds.length > 0;
+
+  useEffect(() => {
+    if (hasExamDraft) {
+      writeDraft(EXAM_DRAFT_KEY, {
+        examTitle,
+        examLevel,
+        examDuration,
+        selectedQuestionIds,
+      });
+    }
+  }, [hasExamDraft, examTitle, examLevel, examDuration, selectedQuestionIds]);
+
+  const handleClearExamDraft = () => {
+    clearDraft(EXAM_DRAFT_KEY);
+    setExamTitle('');
+    setExamLevel('N4');
+    setExamDuration(15);
+    setSelectedQuestionIds([]);
+    onShowToast?.('Đã xóa bản nháp đề thi.');
+  };
 
   const bankLessonTags = useMemo(() => {
     const set = new Set();
@@ -316,6 +354,7 @@ export function TeacherView({
         questions: selectedQuestions,
       });
       if (saved) {
+        clearDraft(EXAM_DRAFT_KEY);
         setCreatedExam(saved);
         setExamTitle('');
         setSelectedQuestionIds([]);
@@ -512,8 +551,7 @@ export function TeacherView({
       </div>
 
       {/* ==================== TAB 1: TỔNG QUAN LỚP ==================== */}
-      {activeTab === 'dashboard' && (
-        <div className="space-y-6">
+      <div className={activeTab === 'dashboard' ? 'space-y-6' : 'hidden'}>
           {/* 3 Overview Stat Cards */}
           <div className="grid sm:grid-cols-3 gap-4">
             <div className="paper-card p-5">
@@ -804,10 +842,9 @@ export function TeacherView({
             </div>
           </div>
         </div>
-      )}
 
       {/* ==================== TAB 1.5: NGÂN HÀNG CÂU HỎI ==================== */}
-      {activeTab === 'questions' && (
+      <div className={activeTab === 'questions' ? '' : 'hidden'}>
         <QuestionBankTab
           questions={questions}
           onCreateQuestion={onCreateQuestion}
@@ -817,11 +854,16 @@ export function TeacherView({
           onSeedQuestions={onSeedQuestions}
           onShowToast={onShowToast}
         />
-      )}
+      </div>
 
       {/* ==================== TAB 2: QUẢN LÝ FLASHCARD ==================== */}
-      {activeTab === 'flashcards' && (
-        <div className="grid lg:grid-cols-[1.1fr_1fr] gap-6 items-start">
+      <div
+        className={
+          activeTab === 'flashcards'
+            ? 'grid lg:grid-cols-[1.1fr_1fr] gap-6 items-start'
+            : 'hidden'
+        }
+      >
           <div className="paper-card p-6">
             <h2 className="font-jp font-bold text-lg text-[#2C3531] mb-1">
               Tạo nhanh bộ Flashcard mới
@@ -1024,19 +1066,39 @@ export function TeacherView({
             )}
           </div>
         </div>
-      )}
 
       {/* ==================== TAB 3: QUẢN LÝ ĐỀ THI ==================== */}
-      {activeTab === 'exams' && (
-        <div className="grid lg:grid-cols-[1.25fr_1fr] gap-6 items-start">
+      <div
+        className={
+          activeTab === 'exams'
+            ? 'grid lg:grid-cols-[1.25fr_1fr] gap-6 items-start'
+            : 'hidden'
+        }
+      >
           <div className="paper-card p-6 space-y-4">
-            <div>
-              <h2 className="font-jp font-bold text-lg text-[#2C3531]">
-                Tạo đề thi JLPT nhanh từ ngân hàng câu hỏi
-              </h2>
-              <p className="text-xs sm:text-sm text-[#6B726E]">
-                Chọn cấp độ, thời gian làm bài và tích chọn các câu hỏi có sẵn lời giải chi tiết.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="font-jp font-bold text-lg text-[#2C3531]">
+                  Tạo đề thi JLPT nhanh từ ngân hàng câu hỏi
+                </h2>
+                <p className="text-xs sm:text-sm text-[#6B726E]">
+                  Chọn cấp độ, thời gian làm bài và tích chọn các câu hỏi có sẵn lời giải chi tiết.
+                </p>
+              </div>
+              {hasExamDraft && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#EDF4EE] text-[#356244] border border-[#C6DFCD]">
+                    Đã lưu nháp tự động
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleClearExamDraft}
+                    className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-[#FDF0EC] hover:bg-[#F9DFD6] text-[#B54C35] border border-[#F0CBC4] cursor-pointer"
+                  >
+                    Xóa nháp
+                  </button>
+                </div>
+              )}
             </div>
 
             <form onSubmit={handleCreateExamSubmit} className="space-y-4">
@@ -1404,11 +1466,15 @@ export function TeacherView({
             )}
           </div>
         </div>
-      )}
 
       {/* ==================== TAB 4: QUẢN LÝ HỌC VIÊN ==================== */}
-      {activeTab === 'students' && (
-        <div className="grid lg:grid-cols-[380px_1fr] gap-6 items-start">
+      <div
+        className={
+          activeTab === 'students'
+            ? 'grid lg:grid-cols-[380px_1fr] gap-6 items-start'
+            : 'hidden'
+        }
+      >
           {/* Form Cấp tài khoản học viên mới */}
           <div className="paper-card p-6 space-y-4">
             <div className="flex items-center gap-2">
@@ -1654,7 +1720,6 @@ export function TeacherView({
             )}
           </div>
         </div>
-      )}
 
       {/* Modal Đổi mật khẩu học viên */}
       {resetTarget && (

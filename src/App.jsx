@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { ExamSession } from './components/ExamSession';
 import { FlashcardSession } from './components/FlashcardSession';
@@ -72,6 +72,7 @@ export function App() {
 
   const [activeSession, setActiveSession] = useState(null);
   const [toast, setToast] = useState(null);
+  const currentUserIdRef = useRef(null);
 
   const showToast = useCallback((message, variant = 'success') => {
     setToast({ message, variant });
@@ -145,7 +146,10 @@ export function App() {
 
   const verifyAndLoadSession = useCallback(
     async (session) => {
-      if (!session?.user) {
+      const nextUserId = session?.user?.id || null;
+
+      if (!nextUserId) {
+        currentUserIdRef.current = null;
         setProfile(null);
         setActiveSession(null);
         setDecks([]);
@@ -157,10 +161,20 @@ export function App() {
         return;
       }
 
+      // Tránh reset UI / tải lại dữ liệu khi trình duyệt focus lại tab (SIGNED_IN / TOKEN_REFRESHED lặp lại cho cùng user)
+      if (currentUserIdRef.current === nextUserId) {
+        setAuthLoading(false);
+        return;
+      }
+
+      // Đánh dấu ngay trước khi await để chặn race condition giữa getSession() và onAuthStateChange()
+      currentUserIdRef.current = nextUserId;
+
       try {
-        const userProfile = await fetchProfile(session.user.id);
+        const userProfile = await fetchProfile(nextUserId);
 
         if (!userProfile) {
+          currentUserIdRef.current = null;
           await supabase.auth.signOut();
           setProfile(null);
           setAuthError(
@@ -172,6 +186,7 @@ export function App() {
 
         // Kiểm tra trạng thái khóa tài khoản
         if (userProfile.is_active === false) {
+          currentUserIdRef.current = null;
           await supabase.auth.signOut();
           setProfile(null);
           setAuthError(LOCKED_ACCOUNT_MESSAGE);
@@ -184,6 +199,7 @@ export function App() {
         setAuthLoading(false);
         await loadWorkspaceData(userProfile);
       } catch (err) {
+        currentUserIdRef.current = null;
         await supabase.auth.signOut();
         setProfile(null);
         setAuthError(
@@ -211,10 +227,17 @@ export function App() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (mounted) {
-        verifyAndLoadSession(session);
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return;
+      // Bỏ qua sự kiện làm mới token nền hoặc focus lại tab cùng user hiện tại
+      if (event === 'TOKEN_REFRESHED') return;
+      if (
+        session?.user?.id &&
+        currentUserIdRef.current === session.user.id
+      ) {
+        return;
       }
+      verifyAndLoadSession(session);
     });
 
     return () => {
@@ -236,6 +259,7 @@ export function App() {
   }, []);
 
   const handleSignOut = async () => {
+    currentUserIdRef.current = null;
     if (supabase) {
       await supabase.auth.signOut();
     }

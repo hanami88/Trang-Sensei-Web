@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -27,9 +27,11 @@ import {
   downloadQuestionTemplateXlsx,
   parseQuestionImportFile,
 } from '../utils/questionExcel';
+import { clearDraft, readDraft, writeDraft } from '../utils/storage';
 import { QuestionText } from './QuestionText';
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
+const QUESTION_DRAFT_KEY = 'trang_sensei_draft_question_v1';
 
 const EMPTY_FORM = {
   level: 'N4',
@@ -59,11 +61,29 @@ export function QuestionBankTab({
   const [filterLesson, setFilterLesson] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
 
-  // --- CRUD Modal State ---
+  // --- CRUD Modal State (with Auto-save Draft) ---
+  const [savedDraft, setSavedDraft] = useState(() =>
+    readDraft(QUESTION_DRAFT_KEY)
+  );
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [savingForm, setSavingForm] = useState(false);
+
+  const isFormNonEmpty = useMemo(() => {
+    return Boolean(
+      form.content.trim() ||
+        form.passage.trim() ||
+        form.lesson_tag.trim() ||
+        form.explanation.trim() ||
+        (form.options || []).some((o) => o.trim())
+    );
+  }, [form]);
+
+  useEffect(() => {
+    if (!editorOpen || !isFormNonEmpty) return;
+    writeDraft(QUESTION_DRAFT_KEY, { editingId, form });
+  }, [editorOpen, editingId, form, isFormNonEmpty]);
 
   // --- Delete Confirm State ---
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -118,12 +138,25 @@ export function QuestionBankTab({
 
   // --- Handlers: Add / Edit ---
   const openCreateModal = () => {
-    setEditingId(null);
-    setForm(EMPTY_FORM);
+    const existing = readDraft(QUESTION_DRAFT_KEY);
+    if (existing?.form) {
+      setEditingId(existing.editingId || null);
+      setForm({ ...EMPTY_FORM, ...existing.form });
+    } else {
+      setEditingId(null);
+      setForm(EMPTY_FORM);
+    }
     setEditorOpen(true);
   };
 
   const openEditModal = (q) => {
+    const existing = readDraft(QUESTION_DRAFT_KEY);
+    if (existing?.editingId === q.id && existing?.form) {
+      setEditingId(q.id);
+      setForm({ ...EMPTY_FORM, ...existing.form });
+      setEditorOpen(true);
+      return;
+    }
     setEditingId(q.id);
     setForm({
       level: q.level || 'N4',
@@ -142,6 +175,14 @@ export function QuestionBankTab({
       explanation: q.explanation || '',
     });
     setEditorOpen(true);
+  };
+
+  const handleDiscardDraftAndClose = () => {
+    clearDraft(QUESTION_DRAFT_KEY);
+    setSavedDraft(null);
+    setForm(EMPTY_FORM);
+    setEditingId(null);
+    setEditorOpen(false);
   };
 
   const handleSkillChange = (nextSkill) => {
@@ -184,6 +225,9 @@ export function QuestionBankTab({
         ? await onUpdateQuestion(editingId, payload)
         : await onCreateQuestion(payload);
       if (ok) {
+        clearDraft(QUESTION_DRAFT_KEY);
+        setSavedDraft(null);
+        setForm(EMPTY_FORM);
         setEditorOpen(false);
         setEditingId(null);
       }
@@ -273,7 +317,7 @@ export function QuestionBankTab({
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#4A7C59] hover:bg-[#3B6448] text-white text-xs sm:text-sm font-semibold shadow-xs cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            Thêm câu hỏi
+            {savedDraft ? 'Tiếp tục bản nháp câu hỏi' : 'Thêm câu hỏi'}
           </button>
 
           <button
@@ -540,8 +584,12 @@ export function QuestionBankTab({
               </h3>
               <button
                 type="button"
-                onClick={() => setEditorOpen(false)}
+                onClick={() => {
+                  setSavedDraft(readDraft(QUESTION_DRAFT_KEY));
+                  setEditorOpen(false);
+                }}
                 className="p-1.5 rounded-lg text-[#6B726E] hover:bg-[#FAF7F2] cursor-pointer"
+                title="Đóng tạm (vẫn giữ bản nháp)"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -750,22 +798,29 @@ export function QuestionBankTab({
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditorOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-[#E6E0D4] bg-white text-sm font-semibold text-[#6B726E] hover:bg-[#FAF7F2] cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingForm}
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#4A7C59] hover:bg-[#3B6448] disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
-                >
-                  {savingForm && <Loader2 className="w-4 h-4 animate-spin" />}
-                  {editingId ? 'Lưu thay đổi' : 'Thêm vào kho câu hỏi'}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <span className="text-[11px] text-[#4A7C59] font-medium">
+                  {isFormNonEmpty
+                    ? '✓ Đã tự động lưu nháp trên trình duyệt'
+                    : ''}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDiscardDraftAndClose}
+                    className="px-4 py-2 rounded-xl border border-[#F0CBC4] bg-[#FDF0EC] text-sm font-semibold text-[#B54C35] hover:bg-[#F9DFD6] cursor-pointer"
+                  >
+                    Hủy / Xóa nháp
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingForm}
+                    className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#4A7C59] hover:bg-[#3B6448] disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+                  >
+                    {savingForm && <Loader2 className="w-4 h-4 animate-spin" />}
+                    {editingId ? 'Lưu thay đổi' : 'Thêm vào kho câu hỏi'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
