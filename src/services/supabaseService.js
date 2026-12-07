@@ -30,20 +30,31 @@ function mapExamRow(row) {
 }
 
 function mapSubmissionRow(row) {
+  const totalCount = row.total ?? 0;
+  const correctCount =
+    row.correct_count ??
+    (row.score != null && totalCount > 0
+      ? Math.round((row.score / 100) * totalCount)
+      : 0);
+
   return {
     id: row.id,
     studentId: row.student_id || null,
-    studentName: row.student_name || 'Học viên',
-    assignmentType: row.assignment_type,
-    assignmentId: row.assignment_id,
-    assignmentTitle: row.assignment_title,
-    mode: row.mode || '',
-    status: row.status || 'Đã làm',
+    studentName:
+      row.student_name ||
+      row.profiles?.full_name ||
+      row.profiles?.username ||
+      'Học viên',
+    assignmentType: row.item_type,
+    assignmentId: row.item_id,
+    assignmentTitle: row.item_title,
+    mode: row.mode || (row.item_type === 'flashcard' ? 'Flashcard' : 'Thi thử JLPT'),
+    status: 'Đã làm',
     score: row.score ?? null,
-    correctCount: row.correct_count || 0,
-    totalCount: row.total_count || 0,
+    correctCount,
+    totalCount,
     durationSeconds: row.duration_seconds || 0,
-    wrongWords: Array.isArray(row.wrong_words) ? row.wrong_words : [],
+    wrongWords: Array.isArray(row.wrong_items) ? row.wrong_items : [],
     submittedAt: row.submitted_at
       ? formatTimestamp(new Date(row.submitted_at))
       : '—',
@@ -144,16 +155,15 @@ export async function createSubmission(record, studentId) {
     .insert({
       student_id: studentId || null,
       student_name: record.studentName,
-      assignment_type: record.assignmentType,
-      assignment_id: String(record.assignmentId),
-      assignment_title: record.assignmentTitle,
+      item_type: record.assignmentType,
+      item_id: String(record.assignmentId),
+      item_title: record.assignmentTitle,
       mode: record.mode || '',
-      status: record.status || 'Đã làm',
       score: record.score ?? null,
       correct_count: record.correctCount || 0,
-      total_count: record.totalCount || 0,
+      total: record.totalCount || 0,
       duration_seconds: record.durationSeconds || 0,
-      wrong_words: record.wrongWords || [],
+      wrong_items: record.wrongWords || [],
     })
     .select('*')
     .single();

@@ -39,17 +39,16 @@ create table if not exists public.exams (
 create table if not exists public.submissions (
   id uuid primary key default gen_random_uuid(),
   student_id uuid references public.profiles(id) on delete set null,
-  student_name text not null,
-  assignment_type text not null check (assignment_type in ('flashcard', 'exam')),
-  assignment_id text not null,
-  assignment_title text not null,
+  student_name text not null default '',
+  item_type text not null check (item_type in ('flashcard', 'exam')),
+  item_id text not null,
+  item_title text not null,
   mode text not null default '',
-  status text not null default 'Đã làm',
   score integer,
   correct_count integer not null default 0,
-  total_count integer not null default 0,
+  total integer not null default 0,
   duration_seconds integer not null default 0,
-  wrong_words jsonb not null default '[]'::jsonb,
+  wrong_items jsonb not null default '[]'::jsonb,
   submitted_at timestamptz not null default now()
 );
 
