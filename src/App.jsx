@@ -98,6 +98,8 @@ export function App() {
       setDataLoading(true);
       try {
         const isTeacherRole = userProfile.role === 'teacher';
+        const studentClassId = !isTeacherRole ? userProfile.class_id || null : null;
+
         const [
           fetchedClasses,
           fetchedDecks,
@@ -107,8 +109,16 @@ export function App() {
           fetchedQuestions,
         ] = await Promise.all([
           fetchClasses().catch(() => []),
-          fetchFlashcardSets(),
-          fetchExams(),
+          isTeacherRole
+            ? fetchFlashcardSets()
+            : studentClassId
+            ? fetchFlashcardSets(studentClassId)
+            : Promise.resolve([]),
+          isTeacherRole
+            ? fetchExams()
+            : studentClassId
+            ? fetchExams(studentClassId)
+            : Promise.resolve([]),
           fetchSubmissions({
             role: userProfile.role,
             studentId: userProfile.id,

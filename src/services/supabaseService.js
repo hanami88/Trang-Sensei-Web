@@ -195,13 +195,18 @@ export async function toggleClassStatus(id, isActive) {
 
 // ==================== FLASHCARD SETS ====================
 
-export async function fetchFlashcardSets() {
+export async function fetchFlashcardSets(classId = null) {
   if (!supabase) return [];
-  const { data, error } = await supabase
+  let query = supabase
     .from('flashcard_sets')
     .select('*')
     .order('created_at', { ascending: false });
 
+  if (classId) {
+    query = query.eq('class_id', classId);
+  }
+
+  const { data, error } = await query;
   if (error) throw error;
   return (data || []).map(mapDeckRow);
 }
@@ -353,13 +358,18 @@ export async function seedSampleQuestions() {
 
 // ==================== EXAMS ====================
 
-export async function fetchExams() {
+export async function fetchExams(classId = null) {
   if (!supabase) return [];
-  const { data, error } = await supabase
+  let query = supabase
     .from('exams')
     .select('*')
     .order('created_at', { ascending: false });
 
+  if (classId) {
+    query = query.eq('class_id', classId);
+  }
+
+  const { data, error } = await query;
   if (error) throw error;
   return (data || []).map(mapExamRow);
 }

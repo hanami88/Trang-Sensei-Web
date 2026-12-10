@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowRight,
   Award,
   BookOpen,
@@ -8,16 +9,24 @@ import {
   ClipboardList,
   Clock,
   History,
-  Layers,
-  Link2,
   School,
   Sparkles,
 } from 'lucide-react';
 import { JLPT_LEVELS } from '../data/mockData';
-import { formatDueDate, formatDuration } from '../utils/storage';
+import {
+  formatDuration,
+  formatShortDueDate,
+  isPastDue,
+} from '../utils/storage';
 import { ManekiNekoIllustration, TrangSenseiIllustration } from './Illustrations';
 
-const LEVEL_LIST = ['N5', 'N4', 'N3', 'N2', 'N1'];
+function isSubmissionLate(sub, dueDate) {
+  if (!dueDate || !sub?.submittedAtRaw) return false;
+  const subMs = new Date(sub.submittedAtRaw).getTime();
+  const dueMs = new Date(dueDate).getTime();
+  if (Number.isNaN(subMs) || Number.isNaN(dueMs)) return false;
+  return subMs > dueMs;
+}
 
 export function StudentView({
   profile,
@@ -27,77 +36,100 @@ export function StudentView({
   submissions = [],
   onSelectFlashcard,
   onSelectExam,
-  onCopyLink,
 }) {
-  const [activeTab, setActiveTab] = useState('practice');
-  const [selectedLevel, setSelectedLevel] = useState('ALL');
+  const [activeTab, setActiveTab] = useState('assignments');
+  const [nowMs] = useState(() => Date.now());
+
+  const studentClassId = profile?.class_id || null;
 
   const myClass = useMemo(
-    () => classes.find((c) => c.id === profile?.class_id) || null,
-    [classes, profile?.class_id]
+    () =>
+      studentClassId
+        ? classes.find((c) => c.id === studentClassId) || null
+        : null,
+    [classes, studentClassId]
   );
 
-  // Tập các bài học viên đã hoàn thành (key: "flashcard:<id>" hoặc "exam:<id>")
-  const completedKeys = useMemo(() => {
+  // Ghi nhận bài đã làm (ưu tiên điểm cao nhất + kiểm tra xem đã từng nộp đúng hạn chưa)
+  const completionMap = useMemo(() => {
     const map = {};
     submissions.forEach((s) => {
       const key = `${s.assignmentType}:${s.assignmentId}`;
-      if (!map[key] || (s.score ?? 0) > (map[key].score ?? 0)) {
-        map[key] = s;
+      const existing = map[key];
+      if (!existing) {
+        map[key] = {
+          bestScore: s.score ?? 0,
+          latestSub: s,
+          earliestSub: s,
+        };
+      } else {
+        if ((s.score ?? 0) > existing.bestScore) {
+          existing.bestScore = s.score ?? 0;
+        }
+        const sTime = s.submittedAtRaw ? new Date(s.submittedAtRaw).getTime() : 0;
+        const earliestTime = existing.earliestSub?.submittedAtRaw
+          ? new Date(existing.earliestSub.submittedAtRaw).getTime()
+          : Number.MAX_SAFE_INTEGER;
+        if (sTime > 0 && sTime < earliestTime) {
+          existing.earliestSub = s;
+        }
       }
     });
     return map;
   }, [submissions]);
 
-  const studentClassId = profile?.class_id || null;
+  // Chỉ lấy đúng các bài thuộc lớp của học viên và chia 2 nhóm: Cần hoàn thành & Đã hoàn thành
+  const { pendingItems, completedItems, overdueCount } = useMemo(() => {
+    if (!studentClassId) {
+      return { pendingItems: [], completedItems: [], overdueCount: 0 };
+    }
 
-  // Tách bài giao riêng cho lớp của học viên vs thư viện luyện thêm chung
-  const classDecks = useMemo(
-    () => (studentClassId ? decks.filter((d) => d.classId === studentClassId) : []),
-    [decks, studentClassId]
-  );
+    const classDecks = decks.filter((d) => d.classId === studentClassId);
+    const classExams = exams.filter((e) => e.classId === studentClassId);
 
-  const classExams = useMemo(
-    () => (studentClassId ? exams.filter((e) => e.classId === studentClassId) : []),
-    [exams, studentClassId]
-  );
-
-  const sharedDecks = useMemo(
-    () => decks.filter((d) => !d.classId),
-    [decks]
-  );
-
-  const sharedExams = useMemo(
-    () => exams.filter((e) => !e.classId),
-    [exams]
-  );
-
-  const filteredSharedExams =
-    selectedLevel === 'ALL'
-      ? sharedExams
-      : sharedExams.filter((e) => e.level === selectedLevel);
-
-  const classHomeworkItems = useMemo(() => {
-    const list = [
+    const allClassItems = [
       ...classDecks.map((d) => ({ kind: 'flashcard', data: d })),
       ...classExams.map((e) => ({ kind: 'exam', data: e })),
     ];
-    // Ưu tiên bài chưa làm lên trước
-    return list.sort((a, b) => {
-      const aDone = Boolean(completedKeys[`${a.kind}:${a.data.id}`]);
-      const bDone = Boolean(completedKeys[`${b.kind}:${b.data.id}`]);
-      if (aDone !== bDone) return aDone ? 1 : -1;
+
+    const pending = [];
+    const completed = [];
+
+    allClassItems.forEach((item) => {
+      const key = `${item.kind}:${item.data.id}`;
+      const record = completionMap[key];
+      if (record) {
+        const wasLate = isSubmissionLate(record.earliestSub, item.data.dueDate);
+        completed.push({ ...item, record, wasLate });
+      } else {
+        const overdue = isPastDue(item.data.dueDate, nowMs);
+        const dueMs = item.data.dueDate
+          ? new Date(item.data.dueDate).getTime()
+          : Number.MAX_SAFE_INTEGER;
+        pending.push({ ...item, overdue, dueMs });
+      }
+    });
+
+    // Sắp xếp nhóm Chưa làm: Quá hạn lên đầu -> Sắp đến hạn (dueMs nhỏ trước) -> Không hạn nộp
+    pending.sort((a, b) => {
+      if (a.overdue !== b.overdue) return a.overdue ? -1 : 1;
+      if (a.dueMs !== b.dueMs) return a.dueMs - b.dueMs;
       return 0;
     });
-  }, [classDecks, classExams, completedKeys]);
+
+    return {
+      pendingItems: pending,
+      completedItems: completed,
+      overdueCount: pending.filter((p) => p.overdue).length,
+    };
+  }, [studentClassId, decks, exams, completionMap, nowMs]);
 
   const personalStats = useMemo(() => {
-    const completed = submissions.filter((s) => s.score !== null);
+    const scored = submissions.filter((s) => s.score !== null);
     const avgScore =
-      completed.length > 0
+      scored.length > 0
         ? Math.round(
-            completed.reduce((sum, s) => sum + (s.score || 0), 0) /
-              completed.length
+            scored.reduce((sum, s) => sum + (s.score || 0), 0) / scored.length
           )
         : 0;
     return {
@@ -106,68 +138,104 @@ export function StudentView({
     };
   }, [submissions]);
 
-  const renderStatusBadge = (type, id) => {
-    const sub = completedKeys[`${type}:${id}`];
-    if (sub) {
-      return (
-        <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#EDF4EE] text-[#356244] border border-[#C6DFCD]">
-          <CheckCircle2 className="w-3 h-3" />
-          Đã làm ({sub.score ?? 0}đ)
-        </span>
-      );
-    }
-    return (
-      <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#FDF1E6] text-[#A85926] border border-[#F2D5BC]">
-        <Clock className="w-3 h-3" />
-        Chưa làm
-      </span>
-    );
-  };
-
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-      {/* Warm Notebook Welcome Banner */}
-      <section className="paper-card p-6 sm:p-8 bg-[#FFFFFF]">
-        <div className="flex flex-col md:flex-row items-center justify-between gap-6">
-          <div className="space-y-3 text-center md:text-left max-w-2xl">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+      {/* Header Banner: Lớp hiện tại của học viên */}
+      <section className="paper-card p-6 sm:p-7 bg-[#FFFFFF]">
+        <div className="flex flex-col md:flex-row items-center justify-between gap-5">
+          <div className="space-y-2.5 text-center md:text-left max-w-2xl">
             <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full bg-[#EDF4EE] text-[#4A7C59] border border-[#C6DFCD]">
                 <Sparkles className="w-3.5 h-3.5" />
-                Xin chào {profile?.full_name || 'bạn'}
+                Xin chào, {profile?.full_name || 'bạn'}
               </span>
               {myClass && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full bg-[#FDF0EC] text-[#B54C35] border border-[#F0CBC4]">
                   <School className="w-3.5 h-3.5" />
-                  Lớp: {myClass.name} ({myClass.level})
+                  Lớp của bạn: {myClass.name} • Cấp độ {myClass.level}
                 </span>
               )}
             </div>
+
             <h1 className="font-jp font-extrabold text-2xl sm:text-3xl text-[#2C3531] leading-snug">
-              Học tiếng Nhật nhẹ nhàng như ghi chép vào sổ tay mỗi ngày 🍵
+              {myClass
+                ? `Lớp ${myClass.name} — Cấp độ ${myClass.level}`
+                : 'Lớp tiếng Nhật Trang Sensei'}
             </h1>
-            <p className="text-sm sm:text-base text-[#6B726E] leading-relaxed">
-              Hoàn thành bài tập lớp được giao trước, sau đó luyện thêm Flashcard &amp; Đề thi JLPT ở thư viện bên dưới nhé!
-            </p>
+            {myClass?.description && (
+              <p className="text-sm text-[#6B726E]">{myClass.description}</p>
+            )}
           </div>
           <div className="shrink-0">
-            <TrangSenseiIllustration className="w-28 h-28 sm:w-32 sm:h-32" />
+            <TrangSenseiIllustration className="w-24 h-24 sm:w-28 sm:h-28" />
           </div>
         </div>
+
+        {/* Thẻ tóm tắt nhỏ số bài chưa làm */}
+        {studentClassId && (
+          <div
+            className={`mt-5 p-3.5 sm:p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
+              overdueCount > 0
+                ? 'bg-[#FDF0EC] border-[#F0CBC4] text-[#B54C35]'
+                : pendingItems.length > 0
+                ? 'bg-[#FFF8F1] border-[#F2D5BC] text-[#A85926]'
+                : 'bg-[#EDF4EE] border-[#C6DFCD] text-[#356244]'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 text-sm font-semibold">
+              {overdueCount > 0 ? (
+                <AlertCircle className="w-5 h-5 shrink-0 text-[#D95D43]" />
+              ) : pendingItems.length > 0 ? (
+                <Clock className="w-5 h-5 shrink-0 text-[#E07A5F]" />
+              ) : (
+                <CheckCircle2 className="w-5 h-5 shrink-0 text-[#4A7C59]" />
+              )}
+              <span>
+                {pendingItems.length > 0 ? (
+                  <>
+                    Bạn còn <strong>{pendingItems.length}</strong> bài tập/Flashcard chưa làm
+                    {overdueCount > 0 && (
+                      <span className="ml-1.5 font-bold text-[#C9442A]">
+                        (trong đó {overdueCount} bài đã quá hạn)
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  'Tuyệt vời! Bạn đã hoàn thành tất cả bài tập của lớp rồi 🎉'
+                )}
+              </span>
+            </div>
+            <span className="text-xs font-bold opacity-85">
+              Đã xong: {completedItems.length}/{pendingItems.length + completedItems.length} bài
+            </span>
+          </div>
+        )}
       </section>
 
-      {/* Student Tabs */}
+      {/* Tabs: Bài tập lớp / Lịch sử điểm */}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          onClick={() => setActiveTab('practice')}
+          onClick={() => setActiveTab('assignments')}
           className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border transition-all cursor-pointer ${
-            activeTab === 'practice'
+            activeTab === 'assignments'
               ? 'bg-[#4A7C59] text-white border-[#4A7C59] shadow-sm'
               : 'bg-white text-[#6B726E] border-[#E6E0D4] hover:border-[#4A7C59]/50 hover:text-[#2C3531]'
           }`}
         >
           <BookOpen className="w-4 h-4" />
-          Bài tập &amp; Luyện thi
+          Bài tập lớp của bạn
+          {pendingItems.length > 0 && (
+            <span
+              className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                activeTab === 'assignments'
+                  ? 'bg-[#E07A5F] text-white'
+                  : 'bg-[#FDF0EC] text-[#B54C35]'
+              }`}
+            >
+              {pendingItems.length} chưa làm
+            </span>
+          )}
         </button>
 
         <button
@@ -193,79 +261,206 @@ export function StudentView({
         </button>
       </div>
 
-      {/* ==================== TAB 1: PRACTICE ==================== */}
-      {activeTab === 'practice' && (
-        <div className="space-y-10">
-          {/* PRIORITY SECTION: BÀI TẬP LỚP CỦA BẠN */}
-          {profile?.class_id && (
-            <section className="space-y-4">
-              <div className="flex flex-wrap items-end justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2 text-[#E07A5F] font-semibold text-xs uppercase tracking-wider mb-1">
-                    <School className="w-4 h-4" />
-                    Ưu tiên hoàn thành • {myClass ? myClass.name : 'Lớp của bạn'}
-                  </div>
-                  <h2 className="font-jp font-bold text-xl sm:text-2xl text-[#2C3531]">
-                    Bài tập lớp của bạn ({classHomeworkItems.length})
-                  </h2>
-                </div>
+      {/* ==================== TAB 1: BÀI TẬP LỚP CỦA BẠN ==================== */}
+      {activeTab === 'assignments' && (
+        <>
+          {!studentClassId ? (
+            <div className="paper-card p-8 sm:p-10 text-center max-w-xl mx-auto">
+              <div className="flex justify-center mb-3">
+                <ManekiNekoIllustration className="w-24 h-24" />
               </div>
-
-              {classHomeworkItems.length === 0 ? (
-                <div className="paper-card p-6 text-center text-sm text-[#6B726E] bg-[#FFFDF9]">
-                  Lớp của bạn hiện chưa có bài tập riêng mới nào. Bạn có thể luyện thêm ở Thư viện bên dưới nhé!
+              <h2 className="font-jp font-bold text-xl text-[#2C3531] mb-2">
+                Chưa được xếp lớp học
+              </h2>
+              <p className="text-sm sm:text-base text-[#6B726E] leading-relaxed">
+                Tài khoản của bạn chưa được xếp lớp. Vui lòng nhắn cô Trang Sensei để được thêm vào lớp học.
+              </p>
+            </div>
+          ) : pendingItems.length === 0 && completedItems.length === 0 ? (
+            <div className="paper-card p-10 text-center">
+              <div className="flex justify-center mb-3">
+                <ManekiNekoIllustration className="w-24 h-24" />
+              </div>
+              <h2 className="font-jp font-bold text-lg text-[#2C3531] mb-1">
+                Lớp của bạn hiện chưa có bài tập nào được giao
+              </h2>
+              <p className="text-sm text-[#6B726E]">
+                Khi cô Trang giao Flashcard hoặc Đề thi mới cho lớp, bài sẽ xuất hiện ngay tại đây nhé!
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-8">
+              {/* NHÓM 1: CẦN HOÀN THÀNH (CHƯA LÀM) */}
+              <section className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#E07A5F]" />
+                    <h2 className="font-jp font-bold text-lg sm:text-xl text-[#2C3531]">
+                      Cần hoàn thành ({pendingItems.length})
+                    </h2>
+                  </div>
                 </div>
-              ) : (
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-                  {classHomeworkItems.map(({ kind, data }) => {
-                    const isFlashcard = kind === 'flashcard';
-                    const levelInfo =
-                      JLPT_LEVELS[data.level] || JLPT_LEVELS.N5;
-                    return (
-                      <div
-                        key={`${kind}-${data.id}`}
-                        className="paper-card p-5 flex flex-col justify-between border-[#E07A5F]/40 bg-[#FFFDF9] hover:border-[#4A7C59] transition-colors"
-                      >
-                        <div>
-                          <div className="flex flex-wrap items-center justify-between gap-1.5 mb-3">
-                            <span
-                              className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full border ${levelInfo.badgeBg} ${levelInfo.badgeText} ${levelInfo.border}`}
-                            >
-                              {isFlashcard ? 'Flashcard' : 'Đề thi'} {levelInfo.code}
-                            </span>
-                            {renderStatusBadge(kind, data.id)}
+
+                {pendingItems.length === 0 ? (
+                  <div className="paper-card p-6 text-center text-sm text-[#356244] bg-[#EDF4EE]/50 border-[#C6DFCD]">
+                    Bạn không còn bài tập nào chưa làm. Cứ giữ vững phong độ nhé! 🌸
+                  </div>
+                ) : (
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {pendingItems.map(({ kind, data, overdue }) => {
+                      const isFlashcard = kind === 'flashcard';
+                      const lvl = JLPT_LEVELS[data.level] || JLPT_LEVELS.N5;
+                      return (
+                        <div
+                          key={`${kind}-${data.id}`}
+                          className={`paper-card p-5 flex flex-col justify-between transition-colors ${
+                            overdue
+                              ? 'border-[#D95D43]/70 bg-[#FFF8F6]'
+                              : 'border-[#E6E0D4] bg-white hover:border-[#E07A5F]'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 mb-3">
+                              <span
+                                className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full border ${lvl.badgeBg} ${lvl.badgeText} ${lvl.border}`}
+                              >
+                                {isFlashcard ? 'Flashcard' : 'Đề thi'} {lvl.code}
+                              </span>
+
+                              {overdue ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#D95D43] text-white">
+                                  <AlertCircle className="w-3 h-3" />
+                                  Quá hạn — Chưa làm
+                                </span>
+                              ) : data.dueDate ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#FDF0EC] text-[#C9654B] border border-[#E07A5F]/50">
+                                  <CalendarClock className="w-3 h-3" />
+                                  Hạn nộp: {formatShortDueDate(data.dueDate)}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#FDF1E6] text-[#A85926] border border-[#F2D5BC]">
+                                  <Clock className="w-3 h-3" />
+                                  Chưa làm
+                                </span>
+                              )}
+                            </div>
+
+                            <h3 className="font-jp font-bold text-base sm:text-lg text-[#2C3531] mb-2 leading-snug">
+                              {data.title}
+                            </h3>
+
+                            {overdue && data.dueDate && (
+                              <p className="text-xs text-[#B54C35] font-medium mb-3">
+                                Hạn cũ: {formatShortDueDate(data.dueDate)} (Vẫn có thể làm bù)
+                              </p>
+                            )}
                           </div>
 
-                          <h3 className="font-jp font-bold text-base sm:text-lg text-[#2C3531] mb-2 leading-snug">
-                            {data.title}
-                          </h3>
-
-                          {data.dueDate && (
-                            <div className="inline-flex items-center gap-1 text-xs font-semibold text-[#B54C35] bg-[#FDF0EC] px-2.5 py-1 rounded-lg border border-[#F0CBC4] mb-3">
-                              <CalendarClock className="w-3.5 h-3.5" />
-                              Hạn nộp: {formatDueDate(data.dueDate)}
+                          <div>
+                            <div className="flex items-center justify-between text-xs text-[#6B726E] pb-3 mb-3 border-b border-[#EFEAE0]">
+                              {isFlashcard ? (
+                                <>
+                                  <span className="inline-flex items-center gap-1">
+                                    <BookOpen className="w-3.5 h-3.5 text-[#4A7C59]" />
+                                    {data.cards.length} thẻ từ vựng
+                                  </span>
+                                  <span>4 chế độ luyện</span>
+                                </>
+                              ) : (
+                                <>
+                                  <span className="inline-flex items-center gap-1">
+                                    <ClipboardList className="w-3.5 h-3.5 text-[#E07A5F]" />
+                                    {data.questions?.length ||
+                                      data.questionIds?.length ||
+                                      0}{' '}
+                                    câu hỏi
+                                  </span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <Clock className="w-3.5 h-3.5 text-[#4A7C59]" />
+                                    {data.durationMinutes} phút
+                                  </span>
+                                </>
+                              )}
                             </div>
-                          )}
-                        </div>
 
-                        <div>
-                          <div className="flex items-center justify-between text-xs text-[#6B726E] pb-3 mb-3 border-b border-[#EFEAE0]">
-                            {isFlashcard ? (
-                              <>
-                                <span>{data.cards.length} thẻ từ vựng</span>
-                                <span>4 chế độ luyện</span>
-                              </>
-                            ) : (
-                              <>
-                                <span>
-                                  {data.questions?.length ||
-                                    data.questionIds?.length ||
-                                    0}{' '}
-                                  câu hỏi
+                            <button
+                              type="button"
+                              onClick={() =>
+                                isFlashcard
+                                  ? onSelectFlashcard(data)
+                                  : onSelectExam(data)
+                              }
+                              className={`w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-white font-semibold text-sm shadow-xs transition-colors cursor-pointer ${
+                                overdue
+                                  ? 'bg-[#D95D43] hover:bg-[#B84932]'
+                                  : isFlashcard
+                                  ? 'bg-[#4A7C59] hover:bg-[#3B6448]'
+                                  : 'bg-[#E07A5F] hover:bg-[#C9654B]'
+                              }`}
+                            >
+                              <span>
+                                {overdue
+                                  ? 'Làm bù ngay'
+                                  : isFlashcard
+                                  ? 'Vào luyện tập'
+                                  : 'Làm đề ngay'}
+                              </span>
+                              <ArrowRight className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* NHÓM 2: ĐÃ HOÀN THÀNH */}
+              {completedItems.length > 0 && (
+                <section className="space-y-4 pt-2 border-t border-[#E6E0D4]">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#4A7C59]" />
+                    <h2 className="font-jp font-bold text-lg sm:text-xl text-[#2C3531]">
+                      Đã hoàn thành ({completedItems.length})
+                    </h2>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {completedItems.map(({ kind, data, record, wasLate }) => {
+                      const isFlashcard = kind === 'flashcard';
+                      const lvl = JLPT_LEVELS[data.level] || JLPT_LEVELS.N5;
+                      return (
+                        <div
+                          key={`${kind}-${data.id}`}
+                          className="paper-card p-5 flex flex-col justify-between bg-[#FCFDFB] border-[#C6DFCD]"
+                        >
+                          <div>
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 mb-3">
+                              <span
+                                className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full border ${lvl.badgeBg} ${lvl.badgeText} ${lvl.border}`}
+                              >
+                                {isFlashcard ? 'Flashcard' : 'Đề thi'} {lvl.code}
+                              </span>
+
+                              <div className="flex items-center gap-1">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#4A7C59] text-white">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  {record.bestScore}/100
                                 </span>
-                                <span>{data.durationMinutes} phút</span>
-                              </>
-                            )}
+                                {wasLate && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FDF0EC] text-[#B54C35] border border-[#F0CBC4]">
+                                    Nộp muộn
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <h3 className="font-jp font-bold text-base text-[#2C3531] mb-2 leading-snug">
+                              {data.title}
+                            </h3>
+                            <p className="text-xs text-[#6B726E] mb-3">
+                              Nộp gần nhất: {record.latestSub.submittedAt}
+                            </p>
                           </div>
 
                           <button
@@ -275,276 +470,30 @@ export function StudentView({
                                 ? onSelectFlashcard(data)
                                 : onSelectExam(data)
                             }
-                            className={`w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-white font-semibold text-sm shadow-xs transition-colors cursor-pointer ${
-                              isFlashcard
-                                ? 'bg-[#4A7C59] hover:bg-[#3B6448]'
-                                : 'bg-[#E07A5F] hover:bg-[#C9654B]'
-                            }`}
+                            className="w-full flex items-center justify-center gap-1.5 py-2 px-4 rounded-xl bg-[#EDF4EE] hover:bg-[#DCECE0] text-[#356244] border border-[#C6DFCD] font-semibold text-xs sm:text-sm transition-colors cursor-pointer"
                           >
-                            <span>
-                              {isFlashcard ? 'Vào luyện tập' : 'Làm đề ngay'}
-                            </span>
-                            <ArrowRight className="w-4 h-4" />
+                            <span>Luyện lại để nâng điểm</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          )}
-
-          {/* SHARED LIBRARY SECTION: THƯ VIỆN LUYỆN TẬP THÊM */}
-          <div className="space-y-8">
-            <div className="border-t border-[#E6E0D4] pt-6">
-              <div className="flex items-center gap-2 text-[#4A7C59] font-semibold text-xs uppercase tracking-wider mb-1">
-                <Layers className="w-4 h-4" />
-                Thư viện luyện tập thêm (Tài liệu chung)
-              </div>
-              <h2 className="font-jp font-bold text-xl sm:text-2xl text-[#2C3531]">
-                Bộ thẻ Flashcard Từ vựng &amp; Kanji
-              </h2>
-            </div>
-
-            {sharedDecks.length === 0 ? (
-              <div className="paper-card p-8 text-center">
-                <div className="flex justify-center mb-3">
-                  <ManekiNekoIllustration className="w-20 h-20" />
-                </div>
-                <p className="font-jp font-bold text-[#2C3531] mb-1">
-                  Hiện chưa có bộ Flashcard chung nào
-                </p>
-                <p className="text-sm text-[#6B726E]">
-                  Trang Sensei đang chuẩn bị thêm bài mới. Em quay lại sau nhé!
-                </p>
-              </div>
-            ) : (
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-                {sharedDecks.map((deck) => {
-                  const levelInfo = JLPT_LEVELS[deck.level] || JLPT_LEVELS.N5;
-                  return (
-                    <div
-                      key={deck.id}
-                      className="paper-card p-5 flex flex-col justify-between hover:border-[#4A7C59]/60 transition-colors"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-2 mb-3">
-                          <span
-                            className={`inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-0.5 rounded-full border ${levelInfo.badgeBg} ${levelInfo.badgeText} ${levelInfo.border}`}
-                          >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full ${levelInfo.dot}`}
-                            />
-                            {levelInfo.code}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            {renderStatusBadge('flashcard', deck.id)}
-                            <button
-                              type="button"
-                              onClick={() => onCopyLink('flashcard', deck.id)}
-                              className="p-1 rounded-lg text-[#6B726E] hover:text-[#4A7C59] hover:bg-[#FAF7F2] cursor-pointer"
-                              title="Copy link bài tập này"
-                            >
-                              <Link2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-
-                        <h3 className="font-jp font-bold text-lg text-[#2C3531] mb-1.5">
-                          {deck.title}
-                        </h3>
-                        <p className="text-xs sm:text-sm text-[#6B726E] leading-relaxed mb-4">
-                          {deck.description ||
-                            'Bộ thẻ từ vựng luyện tập theo chuẩn JLPT.'}
-                        </p>
-                      </div>
-
-                      <div>
-                        <div className="flex items-center justify-between text-xs text-[#6B726E] pb-3 mb-3 border-b border-[#EFEAE0]">
-                          <span className="inline-flex items-center gap-1">
-                            <BookOpen className="w-3.5 h-3.5 text-[#4A7C59]" />
-                            {deck.cards.length} thẻ từ vựng
-                          </span>
-                          <span>Lật thẻ • Quiz • Ghép cặp</span>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => onSelectFlashcard(deck)}
-                          className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#4A7C59] hover:bg-[#3B6448] text-white font-semibold text-sm shadow-xs transition-colors cursor-pointer"
-                        >
-                          <span>Vào luyện tập</span>
-                          <ArrowRight className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Shared JLPT Exam Library N5 - N1 */}
-            <section className="space-y-4">
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2 text-[#E07A5F] font-semibold text-xs uppercase tracking-wider mb-1">
-                    <ClipboardList className="w-4 h-4" />
-                    Chấm điểm tức thì &amp; Giải thích chi tiết
+                      );
+                    })}
                   </div>
-                  <h2 className="font-jp font-bold text-xl sm:text-2xl text-[#2C3531]">
-                    Thư viện Đề thi JLPT (N5 – N1)
-                  </h2>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedLevel('ALL')}
-                    className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
-                      selectedLevel === 'ALL'
-                        ? 'bg-[#2C3531] text-white border-[#2C3531]'
-                        : 'bg-white text-[#6B726E] border-[#E6E0D4] hover:border-[#2C3531]/40'
-                    }`}
-                  >
-                    Tất cả ({sharedExams.length})
-                  </button>
-                  {LEVEL_LIST.map((lvl) => {
-                    const info = JLPT_LEVELS[lvl];
-                    const isSelected = selectedLevel === lvl;
-                    return (
-                      <button
-                        key={lvl}
-                        type="button"
-                        onClick={() => setSelectedLevel(lvl)}
-                        className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
-                          isSelected
-                            ? `${info.badgeBg} ${info.badgeText} ${info.border} ring-2 ring-offset-1 ring-[#4A7C59]/30`
-                            : `bg-white ${info.badgeText} border-[#E6E0D4] hover:${info.badgeBg}`
-                        }`}
-                      >
-                        {lvl}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-5 gap-2 sm:gap-3">
-                {LEVEL_LIST.map((lvl) => {
-                  const info = JLPT_LEVELS[lvl];
-                  const count = sharedExams.filter((e) => e.level === lvl).length;
-                  const isActive = selectedLevel === lvl;
-                  return (
-                    <button
-                      key={lvl}
-                      type="button"
-                      onClick={() => setSelectedLevel(isActive ? 'ALL' : lvl)}
-                      className={`p-2.5 sm:p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${info.cardBg} ${info.border} ${
-                        isActive
-                          ? 'ring-2 ring-[#4A7C59]/40 shadow-sm'
-                          : 'hover:shadow-xs'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-0.5">
-                        <span
-                          className={`font-jp font-extrabold text-base sm:text-lg ${info.badgeText}`}
-                        >
-                          {lvl}
-                        </span>
-                        <span className={`w-2 h-2 rounded-full ${info.dot}`} />
-                      </div>
-                      <div className="text-[11px] sm:text-xs text-[#6B726E] truncate">
-                        {count} đề thi
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {filteredSharedExams.length === 0 ? (
-                <div className="paper-card p-8 text-center text-sm text-[#6B726E]">
-                  Chưa có đề thi chung nào cho cấp độ này.
-                </div>
-              ) : (
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-                  {filteredSharedExams.map((exam) => {
-                    const levelInfo = JLPT_LEVELS[exam.level] || JLPT_LEVELS.N5;
-                    return (
-                      <div
-                        key={exam.id}
-                        className="paper-card p-5 flex flex-col justify-between hover:border-[#E07A5F]/60 transition-colors"
-                      >
-                        <div>
-                          <div className="flex items-center justify-between gap-2 mb-3">
-                            <span
-                              className={`inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-0.5 rounded-full border ${levelInfo.badgeBg} ${levelInfo.badgeText} ${levelInfo.border}`}
-                            >
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full ${levelInfo.dot}`}
-                              />
-                              JLPT {levelInfo.code}
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              {renderStatusBadge('exam', exam.id)}
-                              <button
-                                type="button"
-                                onClick={() => onCopyLink('exam', exam.id)}
-                                className="p-1 rounded-lg text-[#6B726E] hover:text-[#E07A5F] hover:bg-[#FAF7F2] cursor-pointer"
-                                title="Copy link đề thi này"
-                              >
-                                <Link2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-
-                          <h3 className="font-jp font-bold text-base sm:text-lg text-[#2C3531] mb-3 leading-snug">
-                            {exam.title}
-                          </h3>
-                        </div>
-
-                        <div>
-                          <div className="flex items-center justify-between text-xs text-[#6B726E] pb-3 mb-3 border-b border-[#EFEAE0]">
-                            <span className="inline-flex items-center gap-1">
-                              <ClipboardList className="w-3.5 h-3.5 text-[#E07A5F]" />
-                              {exam.questions?.length ||
-                                exam.questionIds?.length ||
-                                0}{' '}
-                              câu hỏi
-                            </span>
-                            <span className="inline-flex items-center gap-1">
-                              <Clock className="w-3.5 h-3.5 text-[#4A7C59]" />
-                              {exam.durationMinutes} phút
-                            </span>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => onSelectExam(exam)}
-                            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#E07A5F] hover:bg-[#C9654B] text-white font-semibold text-sm shadow-xs transition-colors cursor-pointer"
-                          >
-                            <span>Làm đề ngay</span>
-                            <ArrowRight className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                </section>
               )}
-            </section>
-          </div>
-        </div>
+            </div>
+          )}
+        </>
       )}
 
-      {/* ==================== TAB 2: PERSONAL SCORE HISTORY ==================== */}
+      {/* ==================== TAB 2: LỊCH SỬ ĐIỂM CỦA EM ==================== */}
       {activeTab === 'history' && (
         <div className="space-y-5">
           <div className="grid sm:grid-cols-2 gap-4">
             <div className="paper-card p-5 flex items-center justify-between">
               <div>
                 <div className="text-xs font-semibold text-[#6B726E] uppercase tracking-wider mb-1">
-                  Số bài đã hoàn thành
+                  Số lượt bài đã hoàn thành
                 </div>
                 <div className="font-jp font-extrabold text-3xl text-[#2C3531]">
                   {personalStats.totalDone}
@@ -589,14 +538,14 @@ export function StudentView({
                   Em chưa có bài làm nào được lưu
                 </p>
                 <p className="text-sm text-[#6B726E] mb-4">
-                  Hãy chọn một bộ Flashcard hoặc đề thi JLPT để bắt đầu ghi điểm nhé!
+                  Hãy hoàn thành bài tập lớp được giao để bắt đầu ghi điểm nhé!
                 </p>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('practice')}
+                  onClick={() => setActiveTab('assignments')}
                   className="px-4 py-2 rounded-xl bg-[#4A7C59] hover:bg-[#3B6448] text-white text-sm font-semibold cursor-pointer"
                 >
-                  Đi làm bài ngay
+                  Xem bài tập lớp
                 </button>
               </div>
             ) : (

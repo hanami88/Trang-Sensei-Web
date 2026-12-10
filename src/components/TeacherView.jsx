@@ -675,18 +675,23 @@ export function TeacherView({
           </p>
 
           <form onSubmit={handleSaveDeckSubmit} className="space-y-4">
-            {/* Giao cho lớp + Hạn nộp */}
-            <div className="grid sm:grid-cols-2 gap-3">
+            {/* Giao cho lớp (bắt buộc khi có lớp) + Hạn nộp rõ ràng */}
+            <div className="p-3.5 rounded-xl bg-[#FFFDF9] border border-[#E6E0D4] grid sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-[#2C3531] mb-1">
-                  Giao cho lớp học
+                  Giao cho lớp học {activeClasses.length > 0 ? '*' : ''}
                 </label>
                 <select
+                  required={activeClasses.length > 0}
                   value={deckClassId}
                   onChange={(e) => handleSelectDeckClass(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6E0D4] text-sm font-medium focus:outline-none focus:border-[#4A7C59]"
+                  className="w-full px-3 py-2.5 rounded-xl bg-white border border-[#4A7C59]/40 text-sm font-semibold text-[#2C3531] focus:outline-none focus:border-[#4A7C59]"
                 >
-                  <option value="">Tất cả / Chung theo cấp độ</option>
+                  <option value="">
+                    {activeClasses.length > 0
+                      ? '-- Chọn lớp để giao bài --'
+                      : 'Chưa có lớp (tạo ở tab Lớp học)'}
+                  </option>
                   {activeClasses.map((cls) => (
                     <option key={cls.id} value={cls.id}>
                       [{cls.level}] {cls.name}
@@ -695,14 +700,15 @@ export function TeacherView({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#2C3531] mb-1">
-                  Hạn nộp (không bắt buộc)
+                <label className="flex items-center gap-1 text-xs font-bold text-[#B54C35] mb-1">
+                  <CalendarClock className="w-3.5 h-3.5" />
+                  Hạn nộp (Deadline - ngày &amp; giờ)
                 </label>
                 <input
                   type="datetime-local"
                   value={deckDueDate}
                   onChange={(e) => setDeckDueDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#E6E0D4] text-sm focus:outline-none focus:border-[#4A7C59] focus:bg-white"
+                  className="w-full px-3 py-2 rounded-xl bg-white border border-[#E07A5F]/50 text-sm font-medium text-[#2C3531] focus:outline-none focus:border-[#E07A5F]"
                 />
               </div>
             </div>
@@ -1015,18 +1021,23 @@ export function TeacherView({
           </div>
 
           <form onSubmit={handleSaveExamSubmit} className="space-y-4">
-            {/* Giao cho lớp + Hạn nộp */}
-            <div className="grid sm:grid-cols-2 gap-3">
+            {/* Giao cho lớp (bắt buộc khi có lớp) + Hạn nộp rõ ràng */}
+            <div className="p-3.5 rounded-xl bg-[#FFFDF9] border border-[#E6E0D4] grid sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-[#2C3531] mb-1">
-                  Giao cho lớp học
+                  Giao cho lớp học {activeClasses.length > 0 ? '*' : ''}
                 </label>
                 <select
+                  required={activeClasses.length > 0}
                   value={examClassId}
                   onChange={(e) => handleSelectExamClass(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6E0D4] text-sm font-medium focus:outline-none focus:border-[#4A7C59]"
+                  className="w-full px-3 py-2.5 rounded-xl bg-white border border-[#4A7C59]/40 text-sm font-semibold text-[#2C3531] focus:outline-none focus:border-[#4A7C59]"
                 >
-                  <option value="">Tất cả / Chung theo cấp độ</option>
+                  <option value="">
+                    {activeClasses.length > 0
+                      ? '-- Chọn lớp để giao bài --'
+                      : 'Chưa có lớp (tạo ở tab Lớp học)'}
+                  </option>
                   {activeClasses.map((cls) => (
                     <option key={cls.id} value={cls.id}>
                       [{cls.level}] {cls.name}
@@ -1035,14 +1046,15 @@ export function TeacherView({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#2C3531] mb-1">
-                  Hạn nộp (không bắt buộc)
+                <label className="flex items-center gap-1 text-xs font-bold text-[#B54C35] mb-1">
+                  <CalendarClock className="w-3.5 h-3.5" />
+                  Hạn nộp (Deadline - ngày &amp; giờ)
                 </label>
                 <input
                   type="datetime-local"
                   value={examDueDate}
                   onChange={(e) => setExamDueDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#E6E0D4] text-sm focus:outline-none focus:border-[#4A7C59] focus:bg-white"
+                  className="w-full px-3 py-2 rounded-xl bg-white border border-[#E07A5F]/50 text-sm font-medium text-[#2C3531] focus:outline-none focus:border-[#E07A5F]"
                 />
               </div>
             </div>

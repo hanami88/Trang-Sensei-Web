@@ -27,6 +27,8 @@ import {
   buildZaloMessage,
   copyTextToClipboard,
   formatDuration,
+  formatShortDueDate,
+  isPastDue,
   speakJapanese,
 } from '../utils/storage';
 import { QuestionText } from './QuestionText';
@@ -126,13 +128,14 @@ export function DashboardTab({
   }, [allAssignments, activeTrackerClassId]);
 
   const [trackerAssignmentKey, setTrackerAssignmentKey] = useState('');
+  const [nowMs] = useState(() => Date.now());
   const activeTrackerAssignment =
     trackerAssignments.find((a) => a.key === trackerAssignmentKey) ||
     trackerAssignments[0];
 
   const trackerStatus = useMemo(() => {
     if (!activeTrackerClassId || !activeTrackerAssignment) {
-      return { done: [], missing: [], total: 0 };
+      return { done: [], missing: [], total: 0, isOverdue: false };
     }
     const classStudents = students.filter(
       (s) => s.class_id === activeTrackerClassId && s.is_active !== false
@@ -143,24 +146,50 @@ export function DashboardTab({
         String(r.assignmentId) === String(activeTrackerAssignment.id)
     );
 
+    const dueMs = activeTrackerAssignment.dueDate
+      ? new Date(activeTrackerAssignment.dueDate).getTime()
+      : null;
+    const isOverdue = isPastDue(activeTrackerAssignment.dueDate, nowMs);
+
     const done = [];
     const missing = [];
     classStudents.forEach((st) => {
-      const sub = relevantSubs.find((r) => r.studentId === st.id);
-      if (sub) {
+      const studentSubs = relevantSubs.filter((r) => r.studentId === st.id);
+      if (studentSubs.length > 0) {
+        // Lấy bài nộp mới nhất để xem điểm/chi tiết, kiểm tra nộp đúng hạn dựa theo lần nộp sớm nhất
+        const latest = studentSubs[0];
+        const earliest = studentSubs.reduce((min, cur) => {
+          const tCur = cur.submittedAtRaw
+            ? new Date(cur.submittedAtRaw).getTime()
+            : Number.MAX_SAFE_INTEGER;
+          const tMin = min.submittedAtRaw
+            ? new Date(min.submittedAtRaw).getTime()
+            : Number.MAX_SAFE_INTEGER;
+          return tCur < tMin ? cur : min;
+        }, studentSubs[0]);
+
+        let timingStatus = null; // 'on_time' | 'late' | null
+        if (dueMs && !Number.isNaN(dueMs) && earliest.submittedAtRaw) {
+          const subMs = new Date(earliest.submittedAtRaw).getTime();
+          if (!Number.isNaN(subMs)) {
+            timingStatus = subMs > dueMs ? 'late' : 'on_time';
+          }
+        }
+
         done.push({
           student: st,
-          score: sub.score,
-          submittedAt: sub.submittedAt,
-          submission: sub,
+          score: latest.score,
+          submittedAt: latest.submittedAt,
+          submission: latest,
+          timingStatus,
         });
       } else {
         missing.push(st);
       }
     });
 
-    return { done, missing, total: classStudents.length };
-  }, [activeTrackerClassId, activeTrackerAssignment, students, results]);
+    return { done, missing, total: classStudents.length, isOverdue };
+  }, [activeTrackerClassId, activeTrackerAssignment, students, results, nowMs]);
 
   const handleCopyReminderZalo = async () => {
     if (!activeTrackerAssignment || trackerStatus.missing.length === 0) return;
@@ -586,70 +615,118 @@ export function DashboardTab({
                 </div>
 
                 {activeTrackerAssignment && (
-                  <div className="grid md:grid-cols-2 gap-4 pt-1">
-                    {/* Đã hoàn thành */}
-                    <div className="p-4 rounded-xl bg-[#EDF4EE]/60 border border-[#C6DFCD] space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-[#356244] uppercase">
-                          Đã hoàn thành ({trackerStatus.done.length}/{trackerStatus.total})
+                  <div className="space-y-3 pt-1">
+                    {activeTrackerAssignment.dueDate && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span
+                          className={`inline-flex items-center gap-1 font-bold px-2.5 py-1 rounded-lg border ${
+                            trackerStatus.isOverdue
+                              ? 'bg-[#D95D43] text-white border-[#D95D43]'
+                              : 'bg-[#FDF0EC] text-[#B54C35] border-[#F0CBC4]'
+                          }`}
+                        >
+                          <Clock className="w-3.5 h-3.5" />
+                          Hạn nộp: {formatShortDueDate(activeTrackerAssignment.dueDate)}
+                          {trackerStatus.isOverdue ? ' (Đã quá hạn)' : ''}
                         </span>
                       </div>
-                      {trackerStatus.done.length === 0 ? (
-                        <p className="text-xs text-[#6B726E] py-2">
-                          Chưa có học viên nào trong lớp nộp bài này.
-                        </p>
-                      ) : (
-                        <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-                          {trackerStatus.done.map((item) => (
-                            <button
-                              key={item.student.id}
-                              type="button"
-                              onClick={() => setSelectedSubmission(item.submission)}
-                              className="w-full flex items-center justify-between bg-white px-3 py-2 rounded-lg border border-[#C6DFCD] text-xs hover:border-[#4A7C59] cursor-pointer text-left"
-                            >
-                              <div>
-                                <div className="font-semibold text-[#2C3531]">
-                                  {item.student.full_name}
-                                </div>
-                                <div className="text-[11px] text-[#6B726E]">
-                                  {item.submittedAt}
-                                </div>
-                              </div>
-                              <span className="font-jp font-bold text-[#4A7C59]">
-                                {item.score ?? 0}/100
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                    )}
 
-                    {/* Chưa làm bài */}
-                    <div className="p-4 rounded-xl bg-[#FDF0EC]/70 border border-[#F0CBC4] space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-[#B54C35] uppercase">
-                          {trackerStatus.missing.length > 0
-                            ? `Còn thiếu ${trackerStatus.missing.length}/${trackerStatus.total} bạn`
-                            : `Đủ 100% lớp (${trackerStatus.total}/${trackerStatus.total}) 🎉`}
-                        </span>
-                      </div>
-                      {trackerStatus.missing.length === 0 ? (
-                        <p className="text-xs text-[#356244] py-2 font-medium">
-                          Tuyệt vời! Tất cả học viên trong lớp đã hoàn thành bài này.
-                        </p>
-                      ) : (
-                        <div className="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto">
-                          {trackerStatus.missing.map((st) => (
-                            <span
-                              key={st.id}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#F0CBC4] text-xs font-semibold text-[#B54C35]"
-                            >
-                              <Clock className="w-3 h-3" />
-                              {st.full_name}
-                            </span>
-                          ))}
+                    <div className="grid md:grid-cols-2 gap-4">
+                      {/* Đã hoàn thành */}
+                      <div className="p-4 rounded-xl bg-[#EDF4EE]/60 border border-[#C6DFCD] space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-[#356244] uppercase">
+                            Đã hoàn thành ({trackerStatus.done.length}/{trackerStatus.total})
+                          </span>
                         </div>
-                      )}
+                        {trackerStatus.done.length === 0 ? (
+                          <p className="text-xs text-[#6B726E] py-2">
+                            Chưa có học viên nào trong lớp nộp bài này.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                            {trackerStatus.done.map((item) => (
+                              <button
+                                key={item.student.id}
+                                type="button"
+                                onClick={() => setSelectedSubmission(item.submission)}
+                                className="w-full flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-lg border border-[#C6DFCD] text-xs hover:border-[#4A7C59] cursor-pointer text-left"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-semibold text-[#2C3531]">
+                                      {item.student.full_name}
+                                    </span>
+                                    {item.timingStatus === 'on_time' && (
+                                      <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-[#EDF4EE] text-[#356244] border border-[#C6DFCD]">
+                                        Đúng hạn
+                                      </span>
+                                    )}
+                                    {item.timingStatus === 'late' && (
+                                      <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-[#FDF0EC] text-[#B54C35] border border-[#F0CBC4]">
+                                        Nộp muộn
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-[#6B726E]">
+                                    {item.submittedAt}
+                                  </div>
+                                </div>
+                                <span className="font-jp font-bold text-[#4A7C59] shrink-0">
+                                  {item.score ?? 0}/100
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Chưa làm bài */}
+                      <div
+                        className={`p-4 rounded-xl border space-y-2.5 ${
+                          trackerStatus.isOverdue && trackerStatus.missing.length > 0
+                            ? 'bg-[#FCE5DF] border-[#D95D43]'
+                            : 'bg-[#FDF0EC]/70 border-[#F0CBC4]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span
+                            className={`text-xs font-bold uppercase ${
+                              trackerStatus.isOverdue && trackerStatus.missing.length > 0
+                                ? 'text-[#A62E17]'
+                                : 'text-[#B54C35]'
+                            }`}
+                          >
+                            {trackerStatus.missing.length > 0
+                              ? trackerStatus.isOverdue
+                                ? `Đã quá hạn — Còn thiếu ${trackerStatus.missing.length}/${trackerStatus.total} bạn`
+                                : `Chưa làm — Còn thiếu ${trackerStatus.missing.length}/${trackerStatus.total} bạn`
+                              : `Đủ 100% lớp (${trackerStatus.total}/${trackerStatus.total}) 🎉`}
+                          </span>
+                        </div>
+                        {trackerStatus.missing.length === 0 ? (
+                          <p className="text-xs text-[#356244] py-2 font-medium">
+                            Tuyệt vời! Tất cả học viên trong lớp đã hoàn thành bài này.
+                          </p>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto">
+                            {trackerStatus.missing.map((st) => (
+                              <span
+                                key={st.id}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                                  trackerStatus.isOverdue
+                                    ? 'bg-[#D95D43] text-white border-[#D95D43]'
+                                    : 'bg-white text-[#B54C35] border-[#F0CBC4]'
+                                }`}
+                              >
+                                <Clock className="w-3 h-3" />
+                                {st.full_name}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}

@@ -52,6 +52,23 @@ export function formatDueDate(isoOrDate) {
   )}:${pad(d.getMinutes())}`;
 }
 
+export function formatShortDueDate(isoOrDate) {
+  if (!isoOrDate) return '';
+  const d = new Date(isoOrDate);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
+
+export function isPastDue(isoOrDate, referenceTime = Date.now()) {
+  if (!isoOrDate) return false;
+  const dueMs = new Date(isoOrDate).getTime();
+  if (Number.isNaN(dueMs)) return false;
+  return referenceTime > dueMs;
+}
+
 export function toDateTimeLocalValue(isoOrDate) {
   if (!isoOrDate) return '';
   const d = new Date(isoOrDate);
