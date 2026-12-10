@@ -11,11 +11,15 @@ import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   bulkInsertQuestions,
   callManageStudentApi,
+  createClass,
   createExam,
   createFlashcardSet,
   createQuestion,
   createSubmission,
+  deleteExam,
+  deleteFlashcardSet,
   deleteQuestion,
+  fetchClasses,
   fetchExams,
   fetchFlashcardSets,
   fetchProfile,
@@ -24,6 +28,10 @@ import {
   fetchSubmissions,
   seedDemoData,
   seedSampleQuestions,
+  toggleClassStatus,
+  updateClass,
+  updateExam,
+  updateFlashcardSet,
   updateQuestion,
 } from './services/supabaseService';
 import {
@@ -64,6 +72,7 @@ export function App() {
   const [profile, setProfile] = useState(null);
 
   const [dataLoading, setDataLoading] = useState(false);
+  const [classes, setClasses] = useState([]);
   const [decks, setDecks] = useState([]);
   const [exams, setExams] = useState([]);
   const [questions, setQuestions] = useState([]);
@@ -84,65 +93,70 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const loadWorkspaceData = useCallback(async (userProfile) => {
-    setDataLoading(true);
-    try {
-      const isTeacherRole = userProfile.role === 'teacher';
-      const [
-        fetchedDecks,
-        fetchedExams,
-        fetchedSubs,
-        fetchedStudents,
-        fetchedQuestions,
-      ] = await Promise.all([
-        fetchFlashcardSets(),
-        fetchExams(),
-        fetchSubmissions({
-          role: userProfile.role,
-          studentId: userProfile.id,
-        }),
-        isTeacherRole ? fetchStudents() : Promise.resolve([]),
-        isTeacherRole ? fetchQuestions() : Promise.resolve([]),
-      ]);
+  const loadWorkspaceData = useCallback(
+    async (userProfile) => {
+      setDataLoading(true);
+      try {
+        const isTeacherRole = userProfile.role === 'teacher';
+        const [
+          fetchedClasses,
+          fetchedDecks,
+          fetchedExams,
+          fetchedSubs,
+          fetchedStudents,
+          fetchedQuestions,
+        ] = await Promise.all([
+          fetchClasses().catch(() => []),
+          fetchFlashcardSets(),
+          fetchExams(),
+          fetchSubmissions({
+            role: userProfile.role,
+            studentId: userProfile.id,
+          }),
+          isTeacherRole ? fetchStudents() : Promise.resolve([]),
+          isTeacherRole ? fetchQuestions() : Promise.resolve([]),
+        ]);
 
-      setDecks(fetchedDecks);
-      setExams(fetchedExams);
-      setSubmissions(fetchedSubs);
-      setStudents(fetchedStudents);
-      setQuestions(fetchedQuestions);
+        setClasses(fetchedClasses);
+        setDecks(fetchedDecks);
+        setExams(fetchedExams);
+        setSubmissions(fetchedSubs);
+        setStudents(fetchedStudents);
+        setQuestions(fetchedQuestions);
 
-      // Mở thẳng bài tập nếu người dùng vào từ link giao bài (?type=...&id=...)
-      const fromUrl = readUrlAssignment();
-      if (fromUrl) {
-        if (
-          fromUrl.type === 'flashcard' &&
-          fetchedDecks.some((d) => String(d.id) === String(fromUrl.id))
-        ) {
-          setActiveSession({
-            type: 'flashcard',
-            id: fromUrl.id,
-            studentName: userProfile.full_name || userProfile.username,
-          });
-        } else if (
-          fromUrl.type === 'exam' &&
-          fetchedExams.some((e) => String(e.id) === String(fromUrl.id))
-        ) {
-          setActiveSession({
-            type: 'exam',
-            id: fromUrl.id,
-            studentName: userProfile.full_name || userProfile.username,
-          });
+        const fromUrl = readUrlAssignment();
+        if (fromUrl) {
+          if (
+            fromUrl.type === 'flashcard' &&
+            fetchedDecks.some((d) => String(d.id) === String(fromUrl.id))
+          ) {
+            setActiveSession({
+              type: 'flashcard',
+              id: fromUrl.id,
+              studentName: userProfile.full_name || userProfile.username,
+            });
+          } else if (
+            fromUrl.type === 'exam' &&
+            fetchedExams.some((e) => String(e.id) === String(fromUrl.id))
+          ) {
+            setActiveSession({
+              type: 'exam',
+              id: fromUrl.id,
+              studentName: userProfile.full_name || userProfile.username,
+            });
+          }
         }
+      } catch (err) {
+        showToast(
+          err?.message || 'Không thể tải dữ liệu lớp học. Vui lòng thử lại.',
+          'error'
+        );
+      } finally {
+        setDataLoading(false);
       }
-    } catch (err) {
-      showToast(
-        err?.message || 'Không thể tải dữ liệu từ Supabase.',
-        'error'
-      );
-    } finally {
-      setDataLoading(false);
-    }
-  }, [showToast]);
+    },
+    [showToast]
+  );
 
   const verifyAndLoadSession = useCallback(
     async (session) => {
@@ -152,6 +166,7 @@ export function App() {
         currentUserIdRef.current = null;
         setProfile(null);
         setActiveSession(null);
+        setClasses([]);
         setDecks([]);
         setExams([]);
         setQuestions([]);
@@ -161,13 +176,11 @@ export function App() {
         return;
       }
 
-      // Tránh reset UI / tải lại dữ liệu khi trình duyệt focus lại tab (SIGNED_IN / TOKEN_REFRESHED lặp lại cho cùng user)
       if (currentUserIdRef.current === nextUserId) {
         setAuthLoading(false);
         return;
       }
 
-      // Đánh dấu ngay trước khi await để chặn race condition giữa getSession() và onAuthStateChange()
       currentUserIdRef.current = nextUserId;
 
       try {
@@ -184,7 +197,6 @@ export function App() {
           return;
         }
 
-        // Kiểm tra trạng thái khóa tài khoản
         if (userProfile.is_active === false) {
           currentUserIdRef.current = null;
           await supabase.auth.signOut();
@@ -212,7 +224,6 @@ export function App() {
     [loadWorkspaceData]
   );
 
-  // Khởi tạo phiên đăng nhập & lắng nghe thay đổi Auth
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
       return undefined;
@@ -229,7 +240,6 @@ export function App() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
       if (!mounted) return;
-      // Bỏ qua sự kiện làm mới token nền hoặc focus lại tab cùng user hiện tại
       if (event === 'TOKEN_REFRESHED') return;
       if (
         session?.user?.id &&
@@ -246,7 +256,6 @@ export function App() {
     };
   }, [verifyAndLoadSession]);
 
-  // Hỗ trợ nút Back trên trình duyệt
   useEffect(() => {
     const onPopState = () => {
       const fromUrl = readUrlAssignment();
@@ -299,7 +308,7 @@ export function App() {
       try {
         const saved = await createSubmission(record, profile.id);
         setSubmissions((prev) => [saved, ...prev]);
-        showToast('Đã lưu kết quả làm bài lên hệ thống!');
+        showToast('Hệ thống đã tự động lưu kết quả làm bài!');
       } catch (err) {
         showToast(
           err?.message || 'Lưu kết quả chưa thành công. Vui lòng thử lại.',
@@ -310,12 +319,53 @@ export function App() {
     [profile, showToast]
   );
 
+  // --- Class CRUD ---
+  const handleCreateClass = async (payload) => {
+    if (!profile) return false;
+    try {
+      const saved = await createClass(payload, profile.id);
+      setClasses((prev) => [saved, ...prev]);
+      showToast(`Đã tạo lớp "${saved.name}" thành công!`);
+      return true;
+    } catch (err) {
+      showToast(err?.message || 'Không thể tạo lớp học.', 'error');
+      return false;
+    }
+  };
+
+  const handleUpdateClass = async (id, payload) => {
+    try {
+      const updated = await updateClass(id, payload);
+      setClasses((prev) => prev.map((c) => (c.id === id ? updated : c)));
+      showToast(`Đã cập nhật thông tin lớp "${updated.name}".`);
+      return true;
+    } catch (err) {
+      showToast(err?.message || 'Không thể cập nhật lớp học.', 'error');
+      return false;
+    }
+  };
+
+  const handleToggleClassStatus = async (id, nextActive) => {
+    try {
+      const updated = await toggleClassStatus(id, nextActive);
+      setClasses((prev) => prev.map((c) => (c.id === id ? updated : c)));
+      showToast(
+        nextActive
+          ? `Đã mở lại lớp "${updated.name}".`
+          : `Đã ẩn / kết thúc lớp "${updated.name}".`
+      );
+    } catch (err) {
+      showToast(err?.message || 'Không thể đổi trạng thái lớp học.', 'error');
+    }
+  };
+
+  // --- Flashcard CRUD ---
   const handleCreateDeck = async (deckPayload) => {
     if (!profile) return null;
     try {
       const saved = await createFlashcardSet(deckPayload, profile.id);
       setDecks((prev) => [saved, ...prev]);
-      showToast(`Đã lưu bộ Flashcard "${saved.title}" lên Supabase!`);
+      showToast(`Đã tạo bộ Flashcard "${saved.title}"!`);
       return saved;
     } catch (err) {
       showToast(err?.message || 'Không thể tạo bộ Flashcard.', 'error');
@@ -323,12 +373,37 @@ export function App() {
     }
   };
 
+  const handleUpdateDeck = async (id, deckPayload) => {
+    try {
+      const updated = await updateFlashcardSet(id, deckPayload);
+      setDecks((prev) => prev.map((d) => (d.id === id ? updated : d)));
+      showToast(`Đã cập nhật bộ Flashcard "${updated.title}"!`);
+      return updated;
+    } catch (err) {
+      showToast(err?.message || 'Không thể cập nhật bộ Flashcard.', 'error');
+      return null;
+    }
+  };
+
+  const handleDeleteDeck = async (id) => {
+    try {
+      await deleteFlashcardSet(id);
+      setDecks((prev) => prev.filter((d) => d.id !== id));
+      showToast('Đã xóa bộ Flashcard khỏi danh sách.');
+      return true;
+    } catch (err) {
+      showToast(err?.message || 'Không thể xóa bộ Flashcard.', 'error');
+      return false;
+    }
+  };
+
+  // --- Exam CRUD ---
   const handleCreateExam = async (examPayload) => {
     if (!profile) return null;
     try {
       const saved = await createExam(examPayload, profile.id);
       setExams((prev) => [saved, ...prev]);
-      showToast(`Đã lưu đề thi "${saved.title}" lên Supabase!`);
+      showToast(`Đã lưu đề thi "${saved.title}"!`);
       return saved;
     } catch (err) {
       showToast(err?.message || 'Không thể tạo đề thi.', 'error');
@@ -336,25 +411,36 @@ export function App() {
     }
   };
 
-  const handleSeedDemo = async () => {
-    if (!profile) return;
+  const handleUpdateExam = async (id, examPayload) => {
     try {
-      const seeded = await seedDemoData(profile.id);
-      setDecks((prev) => [...seeded.decks, ...prev]);
-      setExams((prev) => [...seeded.exams, ...prev]);
-      showToast(
-        `Đã nạp ${seeded.decks.length} bộ Flashcard và ${seeded.exams.length} đề thi mẫu (N5–N3)!`
-      );
+      const updated = await updateExam(id, examPayload);
+      setExams((prev) => prev.map((e) => (e.id === id ? updated : e)));
+      showToast(`Đã cập nhật đề thi "${updated.title}"!`);
+      return updated;
     } catch (err) {
-      showToast(err?.message || 'Không thể nạp dữ liệu mẫu.', 'error');
+      showToast(err?.message || 'Không thể cập nhật đề thi.', 'error');
+      return null;
     }
   };
 
+  const handleDeleteExam = async (id) => {
+    try {
+      await deleteExam(id);
+      setExams((prev) => prev.filter((e) => e.id !== id));
+      showToast('Đã xóa đề thi khỏi danh sách.');
+      return true;
+    } catch (err) {
+      showToast(err?.message || 'Không thể xóa đề thi.', 'error');
+      return false;
+    }
+  };
+
+  // --- Question Bank CRUD ---
   const handleCreateQuestion = async (payload) => {
     try {
       const saved = await createQuestion(payload);
       setQuestions((prev) => [saved, ...prev]);
-      showToast('Đã thêm câu hỏi mới vào kho Supabase!');
+      showToast('Đã thêm câu hỏi mới vào kho!');
       return true;
     } catch (err) {
       showToast(err?.message || 'Không thể thêm câu hỏi.', 'error');
@@ -390,7 +476,7 @@ export function App() {
     try {
       const inserted = await bulkInsertQuestions(validPayloads, 50);
       setQuestions((prev) => [...inserted, ...prev]);
-      showToast(`Đã nhập thành công ${inserted.length} câu hỏi vào kho Supabase!`);
+      showToast(`Đã nhập thành công ${inserted.length} câu hỏi vào kho!`);
       return true;
     } catch (err) {
       showToast(err?.message || 'Nhập câu hỏi từ file chưa thành công.', 'error');
@@ -408,25 +494,47 @@ export function App() {
     }
   };
 
+  const handleSeedDemo = async () => {
+    if (!profile) return;
+    try {
+      const seeded = await seedDemoData(profile.id);
+      setDecks((prev) => [...seeded.decks, ...prev]);
+      setExams((prev) => [...seeded.exams, ...prev]);
+      showToast(
+        `Đã nạp ${seeded.decks.length} bộ Flashcard và ${seeded.exams.length} đề thi mẫu (N5–N3)!`
+      );
+    } catch (err) {
+      showToast(err?.message || 'Không thể nạp dữ liệu mẫu.', 'error');
+    }
+  };
+
   const handleExportBackup = () => {
     downloadJsonBackup({
       exportedAt: new Date().toISOString(),
       exportedBy: profile?.full_name || profile?.username || 'teacher',
+      classes,
       flashcard_sets: decks,
       questions,
       exams,
       submissions,
       students,
     });
-    showToast('Đã tải xuống file sao lưu JSON thành công!');
+    showToast('Đã tải bản sao lưu dữ liệu lớp học về máy!');
   };
 
-  const handleCreateStudent = async ({ fullName, username, password }) => {
+  // --- Student Management ---
+  const handleCreateStudent = async ({
+    fullName,
+    username,
+    password,
+    classId,
+  }) => {
     const res = await callManageStudentApi({
       action: 'create',
       fullName,
       username,
       password,
+      classId,
     });
     if (res.student) {
       setStudents((prev) => [res.student, ...prev]);
@@ -476,6 +584,24 @@ export function App() {
     }
   };
 
+  const handleUpdateStudentClass = async (studentId, classId) => {
+    try {
+      const res = await callManageStudentApi({
+        action: 'update_class',
+        studentId,
+        classId,
+      });
+      if (res.student) {
+        setStudents((prev) =>
+          prev.map((st) => (st.id === studentId ? res.student : st))
+        );
+        showToast(`Đã cập nhật lớp học cho ${res.student.full_name}.`);
+      }
+    } catch (err) {
+      showToast(err?.message || 'Không thể chuyển lớp cho học viên.', 'error');
+    }
+  };
+
   const handleCopyLink = async (type, id) => {
     const link = buildAssignmentLink(type, id);
     await copyTextToClipboard(link);
@@ -515,19 +641,17 @@ export function App() {
     return matched.flatMap((s) => s.wrongWords || []);
   }, [activeDeck, profile, submissions]);
 
-  // Màn hình chờ kiểm tra phiên đăng nhập
   if (authLoading) {
     return (
       <div className="min-h-screen washi-dots flex flex-col items-center justify-center p-6 text-[#2C3531]">
         <Loader2 className="w-8 h-8 text-[#4A7C59] animate-spin mb-3" />
         <p className="font-jp font-semibold text-sm text-[#6B726E]">
-          Đang mở sổ tay Trang Sensei...
+          Đang mở sổ tay Lớp tiếng Nhật Trang Sensei...
         </p>
       </div>
     );
   }
 
-  // Chưa đăng nhập -> Hiển thị màn hình Login
   if (!profile) {
     return (
       <LoginView
@@ -552,7 +676,7 @@ export function App() {
           <div className="max-w-4xl mx-auto px-4 py-20 text-center">
             <Loader2 className="w-8 h-8 text-[#4A7C59] animate-spin mx-auto mb-3" />
             <p className="text-sm text-[#6B726E]">
-              Đang tải dữ liệu lớp học từ Supabase...
+              Đang tải dữ liệu lớp học...
             </p>
           </div>
         ) : activeDeck ? (
@@ -575,13 +699,21 @@ export function App() {
           />
         ) : isTeacher ? (
           <TeacherView
+            classes={classes}
             decks={decks}
             exams={exams}
             questions={questions}
             results={submissions}
             students={students}
+            onCreateClass={handleCreateClass}
+            onUpdateClass={handleUpdateClass}
+            onToggleClassStatus={handleToggleClassStatus}
             onCreateDeck={handleCreateDeck}
+            onUpdateDeck={handleUpdateDeck}
+            onDeleteDeck={handleDeleteDeck}
             onCreateExam={handleCreateExam}
+            onUpdateExam={handleUpdateExam}
+            onDeleteExam={handleDeleteExam}
             onCreateQuestion={handleCreateQuestion}
             onUpdateQuestion={handleUpdateQuestion}
             onDeleteQuestion={handleDeleteQuestion}
@@ -596,11 +728,13 @@ export function App() {
             onCreateStudent={handleCreateStudent}
             onToggleStudentStatus={handleToggleStudentStatus}
             onResetStudentPassword={handleResetStudentPassword}
+            onUpdateStudentClass={handleUpdateStudentClass}
             onShowToast={showToast}
           />
         ) : (
           <StudentView
             profile={profile}
+            classes={classes}
             decks={decks}
             exams={exams}
             submissions={submissions}
@@ -613,12 +747,13 @@ export function App() {
 
       <footer className="border-t border-[#E6E0D4] bg-[#FAF7F2] py-5 text-center text-xs text-[#6B726E]">
         <div className="max-w-6xl mx-auto px-4">
-          <span className="font-jp font-bold text-[#4A7C59]">Trang Sensei</span>{' '}
+          <span className="font-jp font-bold text-[#4A7C59]">
+            Lớp tiếng Nhật Trang Sensei
+          </span>{' '}
           — Sổ tay học tiếng Nhật &amp; Luyện thi JLPT (N5 – N1)
         </div>
       </footer>
 
-      {/* Toast Notification */}
       {toast && (
         <div
           className={`fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 rounded-xl shadow-lg flex items-center gap-2.5 text-sm font-medium border ${

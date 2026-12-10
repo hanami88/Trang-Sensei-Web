@@ -141,6 +141,7 @@ export default async function handler(req, res) {
       }
 
       // Thêm dòng vào bảng profiles
+      const classId = body.classId ? String(body.classId).trim() : null;
       const { data: createdProfile, error: insertProfileError } =
         await supabaseAdmin
           .from('profiles')
@@ -150,8 +151,9 @@ export default async function handler(req, res) {
             full_name: fullName,
             role: 'student',
             is_active: true,
+            class_id: classId || null,
           })
-          .select('id, username, full_name, role, is_active, created_at')
+          .select('id, username, full_name, role, is_active, class_id, created_at')
           .single();
 
       if (insertProfileError) {
@@ -192,7 +194,7 @@ export default async function handler(req, res) {
         .from('profiles')
         .update({ is_active: isActive })
         .eq('id', studentId)
-        .select('id, username, full_name, role, is_active, created_at')
+        .select('id, username, full_name, role, is_active, class_id, created_at')
         .single();
 
       if (updateError) {
@@ -242,8 +244,46 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true });
     }
 
+    if (action === 'update_class') {
+      const { studentId } = body;
+      const classId = body.classId ? String(body.classId).trim() : null;
+
+      if (!studentId) {
+        return res.status(400).json({ error: 'Thiếu mã học viên.' });
+      }
+
+      const { data: target, error: targetError } = await supabaseAdmin
+        .from('profiles')
+        .select('id, role')
+        .eq('id', studentId)
+        .single();
+
+      if (targetError || !target) {
+        return res.status(404).json({ error: 'Không tìm thấy tài khoản học viên.' });
+      }
+      if (target.role !== 'student') {
+        return res
+          .status(400)
+          .json({ error: 'Không thể chuyển lớp cho tài khoản giáo viên.' });
+      }
+
+      const { data: updated, error: updateError } = await supabaseAdmin
+        .from('profiles')
+        .update({ class_id: classId || null })
+        .eq('id', studentId)
+        .select('id, username, full_name, role, is_active, class_id, created_at')
+        .single();
+
+      if (updateError) {
+        return res.status(500).json({ error: updateError.message });
+      }
+
+      return res.status(200).json({ student: updated });
+    }
+
     return res.status(400).json({
-      error: 'Hành động không hợp lệ. Chỉ hỗ trợ: create, toggle_status, reset_password.',
+      error:
+        'Hành động không hợp lệ. Chỉ hỗ trợ: create, toggle_status, reset_password, update_class.',
     });
   } catch (err) {
     return res.status(500).json({

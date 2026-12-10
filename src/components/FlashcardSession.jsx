@@ -104,6 +104,7 @@ export function FlashcardSession({
   const [selectedOption, setSelectedOption] = useState(null);
   const [quizCorrectCount, setQuizCorrectCount] = useState(0);
   const [quizWrongList, setQuizWrongList] = useState([]);
+  const [quizDetails, setQuizDetails] = useState([]);
 
   // --- Mode 3: Match state ---
   const [matchLeft, setMatchLeft] = useState(() => shuffleArray(deck.cards));
@@ -151,6 +152,7 @@ export function FlashcardSession({
       setSelectedOption(null);
       setQuizCorrectCount(0);
       setQuizWrongList([]);
+      setQuizDetails([]);
     } else if (targetMode === 'match') {
       setMatchLeft(shuffleArray(deck.cards));
       setMatchRight(shuffleArray(deck.cards));
@@ -170,7 +172,13 @@ export function FlashcardSession({
     resetModeState(newMode);
   };
 
-  const finalizeSession = ({ modeLabel, correctCount, totalCount, wrongCards }) => {
+  const finalizeSession = ({
+    modeLabel,
+    correctCount,
+    totalCount,
+    wrongCards,
+    details = [],
+  }) => {
     const durationSeconds = Math.max(
       1,
       Math.round((Date.now() - startTimeRef.current) / 1000)
@@ -185,6 +193,7 @@ export function FlashcardSession({
       assignmentId: deck.id,
       assignmentTitle: deck.title,
       mode: modeLabel,
+      level: deck.level || 'N5',
       status: 'Đã làm',
       score,
       correctCount,
@@ -197,6 +206,7 @@ export function FlashcardSession({
         meaning: c.meaning,
         level: c.level || deck.level,
       })),
+      details,
     };
 
     onSaveResult(resultRecord);
@@ -230,11 +240,24 @@ export function FlashcardSession({
       setIsFlipped(false);
     } else {
       const wrongCards = deck.cards.filter((c) => nextWrong.includes(c.id));
+      const flipDetails = deck.cards.map((c) => {
+        const isRemembered = nextKnown.includes(c.id);
+        return {
+          prompt: `${c.kanji} (${c.hiragana})`,
+          userAnswer: isRemembered ? 'Đã nhớ' : 'Cần ôn lại',
+          correctAnswer: c.meaning,
+          is_correct: isRemembered,
+          explanation: c.exampleJp
+            ? `${c.exampleJp}${c.exampleVi ? ` — ${c.exampleVi}` : ''}`
+            : '',
+        };
+      });
       finalizeSession({
         modeLabel: 'Lật thẻ ôn tập',
         correctCount: nextKnown.length,
         totalCount: deck.cards.length,
         wrongCards,
+        details: flipDetails,
       });
     }
   };
@@ -246,6 +269,16 @@ export function FlashcardSession({
     if (selectedOption !== null) return;
     setSelectedOption(option);
     const isCorrect = option === currentQuiz.correct;
+    setQuizDetails((prev) => [
+      ...prev,
+      {
+        prompt: `${currentQuiz.prompt} (${currentQuiz.card.meaning})`,
+        userAnswer: option,
+        correctAnswer: currentQuiz.correct,
+        is_correct: isCorrect,
+        explanation: `${currentQuiz.card.kanji} (${currentQuiz.card.hiragana}): ${currentQuiz.card.meaning}`,
+      },
+    ]);
     if (isCorrect) {
       setQuizCorrectCount((c) => c + 1);
     } else {
@@ -264,6 +297,7 @@ export function FlashcardSession({
         correctCount: quizCorrectCount,
         totalCount: quizItems.length,
         wrongCards: quizWrongList,
+        details: quizDetails,
       });
     }
   };
@@ -281,11 +315,22 @@ export function FlashcardSession({
         const uniqueWrongIds = Array.from(new Set(matchWrongIds));
         const wrongCards = deck.cards.filter((c) => uniqueWrongIds.includes(c.id));
         const correctCount = Math.max(0, deck.cards.length - wrongCards.length);
+        const matchDetails = deck.cards.map((c) => {
+          const hadMistake = uniqueWrongIds.includes(c.id);
+          return {
+            prompt: `${c.kanji} (${c.hiragana})`,
+            userAnswer: hadMistake ? 'Ghép nhầm trước khi đúng' : c.meaning,
+            correctAnswer: c.meaning,
+            is_correct: !hadMistake,
+            explanation: '',
+          };
+        });
         finalizeSession({
           modeLabel: 'Ghép cặp nhanh',
           correctCount,
           totalCount: deck.cards.length,
           wrongCards,
+          details: matchDetails,
         });
       }
     } else {

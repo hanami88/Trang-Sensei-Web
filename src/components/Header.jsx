@@ -17,10 +17,10 @@ export function Header({ profile, onGoHome, onSignOut }) {
           </div>
           <div>
             <div className="flex items-center gap-1.5">
-              <span className="font-jp font-extrabold text-lg sm:text-xl text-[#2C3531] tracking-tight">
-                Trang Sensei
+              <span className="font-jp font-extrabold text-base sm:text-lg text-[#2C3531] tracking-tight">
+                Lớp tiếng Nhật Trang Sensei
               </span>
-              <span className="hidden sm:inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#EDF4EE] text-[#4A7C59] border border-[#C6DFCD]">
+              <span className="hidden md:inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#EDF4EE] text-[#4A7C59] border border-[#C6DFCD]">
                 日本語
               </span>
             </div>

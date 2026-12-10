@@ -306,7 +306,7 @@ export function QuestionBankTab({
             Ngân hàng câu hỏi JLPT ({questions.length} câu)
           </h2>
           <p className="text-xs sm:text-sm text-[#6B726E]">
-            Quản lý câu hỏi Từ vựng &amp; Ngữ pháp chuẩn JLPT trên Supabase, hỗ trợ nhập nhanh từ Excel/CSV.
+            Quản lý câu hỏi Từ vựng &amp; Ngữ pháp chuẩn JLPT, hỗ trợ nhập nhanh từ file Excel/CSV.
           </p>
         </div>
 
@@ -354,7 +354,7 @@ export function QuestionBankTab({
             <Sparkles className="w-6 h-6 text-[#E07A5F] shrink-0 mt-0.5" />
             <div>
               <h3 className="font-jp font-bold text-base text-[#2C3531] mb-1">
-                Kho câu hỏi trên Supabase đang trống
+                Kho câu hỏi hiện đang trống
               </h3>
               <p className="text-sm text-[#6B726E]">
                 Cô Trang có thể nạp sẵn bộ câu hỏi mẫu Từ vựng &amp; Ngữ pháp N5–N1 (bao gồm gạch chân Kanji và bài Hái sao ★) để trải nghiệm ngay.
@@ -658,7 +658,7 @@ export function QuestionBankTab({
 
               <div>
                 <label className="block text-xs font-bold text-[#2C3531] mb-1">
-                  Bài học / Chuyên đề (lesson_tag)
+                  Bài học / Chuyên đề
                 </label>
                 <input
                   type="text"
@@ -835,7 +835,7 @@ export function QuestionBankTab({
               Xác nhận xóa câu hỏi?
             </h3>
             <p className="text-sm text-[#6B726E]">
-              Câu hỏi này sẽ bị xóa khỏi kho câu hỏi trên Supabase. Các đề thi cũ đã tạo trước đó vẫn giữ nguyên bản sao (Snapshot) nên không bị ảnh hưởng.
+              Câu hỏi này sẽ bị xóa khỏi kho câu hỏi. Các đề thi cũ đã tạo trước đó vẫn giữ nguyên nội dung nên không bị ảnh hưởng.
             </p>
             <div className="p-3 rounded-xl bg-[#FAF7F2] border border-[#E6E0D4] font-jp text-sm text-[#2C3531]">
               <QuestionText text={deleteTarget.content} />

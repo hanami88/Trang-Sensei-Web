@@ -5,11 +5,26 @@ export function buildAssignmentLink(type, id) {
   return url.toString();
 }
 
-export function buildZaloMessage({ type, id, title, level }) {
+export function buildZaloMessage({ type, id, title, level, dueDate }) {
   const link = buildAssignmentLink(type, id);
   const typeLabel =
     type === 'flashcard' ? 'bộ Flashcard từ vựng' : 'đề luyện thi JLPT';
-  return `Chào cả lớp mình ơi! 🌸\nTrang Sensei vừa giao ${typeLabel} [${level}] "${title}" rồi nhé.\nCác bạn bấm vào link bên dưới, đăng nhập tài khoản lớp rồi làm bài nha:\n👉 ${link}\nCố gắng hoàn thành trước buổi học tới nhé! がんばってね! 💪`;
+  const dueLine = dueDate ? `\n⏰ Hạn nộp: ${formatDueDate(dueDate)}` : '';
+  return `Chào cả lớp mình ơi! 🌸\nLớp tiếng Nhật Trang Sensei vừa giao ${typeLabel} [${level}] "${title}" rồi nhé.${dueLine}\nCác bạn bấm vào link bên dưới, đăng nhập tài khoản lớp rồi làm bài nha:\n👉 ${link}\nCố gắng hoàn thành trước buổi học tới nhé! がんばってね! 💪`;
+}
+
+export function buildReminderZaloMessage({
+  className,
+  assignmentTitle,
+  assignmentType,
+  assignmentId,
+  missingNames = [],
+  dueDate,
+}) {
+  const link = buildAssignmentLink(assignmentType, assignmentId);
+  const dueLine = dueDate ? ` (Hạn nộp: ${formatDueDate(dueDate)})` : '';
+  const listText = missingNames.map((n, i) => `${i + 1}. ${n}`).join('\n');
+  return `Chào lớp ${className} mình ơi! 🌸\nCô Trang nhắc nhẹ bài tập "${assignmentTitle}"${dueLine} nhé.\nHiện còn ${missingNames.length} bạn chưa hoàn thành:\n${listText}\nCác bạn tranh thủ bấm link dưới đây hoàn thành sớm nha:\n👉 ${link}\nがんばってね! 🍵`;
 }
 
 export function buildStudentCredentialsMessage({ fullName, username, password }) {
@@ -17,7 +32,7 @@ export function buildStudentCredentialsMessage({ fullName, username, password })
   const passLine = password
     ? `• Mật khẩu: ${password}\n`
     : '• Mật khẩu: (như cô đã cấp / vừa đổi)\n';
-  return `Chào ${fullName} nhé! 🌸\nTrang Sensei gửi em thông tin đăng nhập vào lớp học tiếng Nhật:\n👉 Link học: ${appUrl}\n• Tên đăng nhập: ${username}\n${passLine}Em đăng nhập để luyện Flashcard và làm bài tập mỗi ngày nha! がんばってね! 🍵`;
+  return `Chào ${fullName} nhé! 🌸\nLớp tiếng Nhật Trang Sensei gửi em thông tin đăng nhập vào lớp học:\n👉 Link học: ${appUrl}\n• Tên đăng nhập: ${username}\n${passLine}Em đăng nhập để luyện Flashcard và làm bài tập mỗi ngày nha! がんばってね! 🍵`;
 }
 
 export function formatTimestamp(date = new Date()) {
@@ -25,6 +40,26 @@ export function formatTimestamp(date = new Date()) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
     date.getDate()
   )} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function formatDueDate(isoOrDate) {
+  if (!isoOrDate) return '';
+  const d = new Date(isoOrDate);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
+
+export function toDateTimeLocalValue(isoOrDate) {
+  if (!isoOrDate) return '';
+  const d = new Date(isoOrDate);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
 }
 
 export function formatDuration(seconds) {
@@ -90,7 +125,7 @@ export function downloadJsonBackup(payload) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `trang-sensei-backup-${dateStr}.json`;
+  a.download = `sao-luu-lop-trang-sensei-${dateStr}.json`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

@@ -32,7 +32,7 @@ export function LoginView({ externalError = '', onClearExternalError }) {
 
     if (!isSupabaseConfigured || !supabase) {
       setError(
-        'Ứng dụng chưa được cấu hình biến môi trường Supabase (VITE_SUPABASE_URL và VITE_SUPABASE_ANON_KEY).'
+        'Hệ thống chưa được cấu hình kết nối máy chủ. Vui lòng liên hệ quản trị viên.'
       );
       return;
     }
@@ -80,8 +80,8 @@ export function LoginView({ externalError = '', onClearExternalError }) {
           </div>
           <div>
             <div className="flex items-center gap-1.5">
-              <span className="font-jp font-extrabold text-2xl text-[#2C3531] tracking-tight">
-                Trang Sensei
+              <span className="font-jp font-extrabold text-xl sm:text-2xl text-[#2C3531] tracking-tight">
+                Lớp tiếng Nhật Trang Sensei
               </span>
               <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#EDF4EE] text-[#4A7C59] border border-[#C6DFCD]">
                 日本語
@@ -106,10 +106,7 @@ export function LoginView({ externalError = '', onClearExternalError }) {
             <div className="mb-4 p-3.5 rounded-xl bg-[#FDF1E6] border border-[#F2D5BC] text-xs text-[#A85926] flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <div>
-                <strong>Chưa có cấu hình Supabase:</strong> Hãy tạo file{' '}
-                <code className="font-mono">.env</code> dựa theo{' '}
-                <code className="font-mono">.env.example</code> và khởi động lại
-                server.
+                <strong>Chưa kết nối máy chủ lớp học:</strong> Vui lòng kiểm tra cấu hình môi trường trước khi đăng nhập.
               </div>
             </div>
           )}

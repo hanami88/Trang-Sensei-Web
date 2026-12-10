@@ -7,6 +7,18 @@ import { SAMPLE_SEED_QUESTIONS } from '../data/questionMeta';
 import { supabase } from '../lib/supabase';
 import { formatTimestamp } from '../utils/storage';
 
+function mapClassRow(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    level: row.level || 'N5',
+    description: row.description || '',
+    isActive: row.is_active !== false,
+    createdBy: row.created_by || null,
+    createdAt: row.created_at ? row.created_at.slice(0, 10) : '',
+  };
+}
+
 function mapDeckRow(row) {
   return {
     id: row.id,
@@ -14,6 +26,8 @@ function mapDeckRow(row) {
     level: row.level || 'N5',
     description: row.description || '',
     cards: Array.isArray(row.cards) ? row.cards : [],
+    classId: row.class_id || null,
+    dueDate: row.due_date || null,
     createdBy: row.created_by || null,
     createdAt: row.created_at ? row.created_at.slice(0, 10) : '',
   };
@@ -45,12 +59,11 @@ export function buildQuestionSnapshot(q) {
     passage: q.passage || '',
     content: q.content || q.question || '',
     options: Array.isArray(q.options) ? q.options : [],
-    correct_index:
-      Number.isInteger(q.correct_index)
-        ? q.correct_index
-        : Number.isInteger(q.correctIndex)
-        ? q.correctIndex
-        : 0,
+    correct_index: Number.isInteger(q.correct_index)
+      ? q.correct_index
+      : Number.isInteger(q.correctIndex)
+      ? q.correctIndex
+      : 0,
     explanation: q.explanation || '',
   };
 }
@@ -64,6 +77,8 @@ function mapExamRow(row) {
     durationMinutes: row.duration_minutes || 15,
     questionIds: Array.isArray(row.question_ids) ? row.question_ids : [],
     questions: Array.isArray(row.questions) ? row.questions : [],
+    classId: row.class_id || null,
+    dueDate: row.due_date || null,
     createdBy: row.created_by || null,
     createdAt: row.created_at ? row.created_at.slice(0, 10) : '',
   };
@@ -90,12 +105,14 @@ function mapSubmissionRow(row) {
     assignmentTitle: row.item_title,
     mode:
       row.mode || (row.item_type === 'flashcard' ? 'Flashcard' : 'Thi thử JLPT'),
+    level: row.level || '',
     status: 'Đã làm',
     score: row.score ?? null,
     correctCount,
     totalCount,
     durationSeconds: row.duration_seconds || 0,
     wrongWords: Array.isArray(row.wrong_items) ? row.wrong_items : [],
+    details: Array.isArray(row.details) ? row.details : [],
     submittedAt: row.submitted_at
       ? formatTimestamp(new Date(row.submitted_at))
       : '—',
@@ -104,15 +121,76 @@ function mapSubmissionRow(row) {
 }
 
 export async function fetchProfile(userId) {
-  if (!supabase) throw new Error('Chưa cấu hình Supabase.');
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, username, full_name, role, is_active, created_at')
+    .select('id, username, full_name, role, is_active, class_id, created_at')
     .eq('id', userId)
     .single();
 
   if (error) throw error;
   return data;
+}
+
+// ==================== CLASSES (public.classes) ====================
+
+export async function fetchClasses() {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('classes')
+    .select('id, name, level, description, is_active, created_by, created_at')
+    .order('created_at', { ascending: false });
+
+  if (error) throw error;
+  return (data || []).map(mapClassRow);
+}
+
+export async function createClass(payload, teacherId) {
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
+  const { data, error } = await supabase
+    .from('classes')
+    .insert({
+      name: payload.name,
+      level: payload.level || 'N5',
+      description: payload.description || '',
+      is_active: true,
+      created_by: teacherId,
+    })
+    .select('id, name, level, description, is_active, created_by, created_at')
+    .single();
+
+  if (error) throw error;
+  return mapClassRow(data);
+}
+
+export async function updateClass(id, payload) {
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
+  const { data, error } = await supabase
+    .from('classes')
+    .update({
+      name: payload.name,
+      level: payload.level || 'N5',
+      description: payload.description || '',
+    })
+    .eq('id', id)
+    .select('id, name, level, description, is_active, created_by, created_at')
+    .single();
+
+  if (error) throw error;
+  return mapClassRow(data);
+}
+
+export async function toggleClassStatus(id, isActive) {
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
+  const { data, error } = await supabase
+    .from('classes')
+    .update({ is_active: Boolean(isActive) })
+    .eq('id', id)
+    .select('id, name, level, description, is_active, created_by, created_at')
+    .single();
+
+  if (error) throw error;
+  return mapClassRow(data);
 }
 
 // ==================== FLASHCARD SETS ====================
@@ -129,7 +207,7 @@ export async function fetchFlashcardSets() {
 }
 
 export async function createFlashcardSet(deck, teacherId) {
-  if (!supabase) throw new Error('Chưa cấu hình Supabase.');
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
   const { data, error } = await supabase
     .from('flashcard_sets')
     .insert({
@@ -137,6 +215,8 @@ export async function createFlashcardSet(deck, teacherId) {
       level: deck.level,
       description: deck.description || '',
       cards: deck.cards || [],
+      class_id: deck.classId || null,
+      due_date: deck.dueDate || null,
       created_by: teacherId,
     })
     .select('*')
@@ -144,6 +224,33 @@ export async function createFlashcardSet(deck, teacherId) {
 
   if (error) throw error;
   return mapDeckRow(data);
+}
+
+export async function updateFlashcardSet(id, deck) {
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
+  const { data, error } = await supabase
+    .from('flashcard_sets')
+    .update({
+      title: deck.title,
+      level: deck.level,
+      description: deck.description || '',
+      cards: deck.cards || [],
+      class_id: deck.classId || null,
+      due_date: deck.dueDate || null,
+    })
+    .eq('id', id)
+    .select('*')
+    .single();
+
+  if (error) throw error;
+  return mapDeckRow(data);
+}
+
+export async function deleteFlashcardSet(id) {
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
+  const { error } = await supabase.from('flashcard_sets').delete().eq('id', id);
+  if (error) throw error;
+  return true;
 }
 
 // ==================== QUESTIONS BANK (public.questions) ====================
@@ -160,7 +267,7 @@ export async function fetchQuestions() {
 }
 
 export async function createQuestion(payload) {
-  if (!supabase) throw new Error('Chưa cấu hình Supabase.');
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
   const { data, error } = await supabase
     .from('questions')
     .insert({
@@ -182,7 +289,7 @@ export async function createQuestion(payload) {
 }
 
 export async function updateQuestion(id, payload) {
-  if (!supabase) throw new Error('Chưa cấu hình Supabase.');
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
   const { data, error } = await supabase
     .from('questions')
     .update({
@@ -205,17 +312,14 @@ export async function updateQuestion(id, payload) {
 }
 
 export async function deleteQuestion(id) {
-  if (!supabase) throw new Error('Chưa cấu hình Supabase.');
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
   const { error } = await supabase.from('questions').delete().eq('id', id);
   if (error) throw error;
   return true;
 }
 
-/**
- * Nhập hàng loạt câu hỏi vào public.questions theo batch 50 câu/lần
- */
 export async function bulkInsertQuestions(questionList, batchSize = 50) {
-  if (!supabase) throw new Error('Chưa cấu hình Supabase.');
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
   const insertedAll = [];
 
   for (let i = 0; i < questionList.length; i += batchSize) {
@@ -247,7 +351,7 @@ export async function seedSampleQuestions() {
   return bulkInsertQuestions(SAMPLE_SEED_QUESTIONS, 50);
 }
 
-// ==================== EXAMS (with Snapshot in exams.questions) ====================
+// ==================== EXAMS ====================
 
 export async function fetchExams() {
   if (!supabase) return [];
@@ -261,7 +365,7 @@ export async function fetchExams() {
 }
 
 export async function createExam(exam, teacherId) {
-  if (!supabase) throw new Error('Chưa cấu hình Supabase.');
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
   const snapshots = (exam.questions || []).map(buildQuestionSnapshot);
   const questionIds = snapshots.map((q) => q.id);
 
@@ -274,6 +378,8 @@ export async function createExam(exam, teacherId) {
       duration_minutes: exam.durationMinutes,
       question_ids: questionIds,
       questions: snapshots,
+      class_id: exam.classId || null,
+      due_date: exam.dueDate || null,
       created_by: teacherId,
     })
     .select('*')
@@ -281,6 +387,38 @@ export async function createExam(exam, teacherId) {
 
   if (error) throw error;
   return mapExamRow(data);
+}
+
+export async function updateExam(id, exam) {
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
+  const snapshots = (exam.questions || []).map(buildQuestionSnapshot);
+  const questionIds = snapshots.map((q) => q.id);
+
+  const { data, error } = await supabase
+    .from('exams')
+    .update({
+      title: exam.title,
+      description: exam.description || '',
+      level: exam.level,
+      duration_minutes: exam.durationMinutes,
+      question_ids: questionIds,
+      questions: snapshots,
+      class_id: exam.classId || null,
+      due_date: exam.dueDate || null,
+    })
+    .eq('id', id)
+    .select('*')
+    .single();
+
+  if (error) throw error;
+  return mapExamRow(data);
+}
+
+export async function deleteExam(id) {
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
+  const { error } = await supabase.from('exams').delete().eq('id', id);
+  if (error) throw error;
+  return true;
 }
 
 // ==================== SUBMISSIONS ====================
@@ -302,7 +440,7 @@ export async function fetchSubmissions({ role, studentId }) {
 }
 
 export async function createSubmission(record, studentId) {
-  if (!supabase) throw new Error('Chưa cấu hình Supabase.');
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
   const { data, error } = await supabase
     .from('submissions')
     .insert({
@@ -312,11 +450,13 @@ export async function createSubmission(record, studentId) {
       item_id: String(record.assignmentId),
       item_title: record.assignmentTitle,
       mode: record.mode || '',
+      level: record.level || '',
       score: record.score ?? null,
       correct_count: record.correctCount || 0,
       total: record.totalCount || 0,
       duration_seconds: record.durationSeconds || 0,
       wrong_items: record.wrongWords || [],
+      details: record.details || [],
     })
     .select('*')
     .single();
@@ -331,7 +471,7 @@ export async function fetchStudents() {
   if (!supabase) return [];
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, username, full_name, role, is_active, created_at')
+    .select('id, username, full_name, role, is_active, class_id, created_at')
     .eq('role', 'student')
     .order('created_at', { ascending: false });
 
@@ -339,17 +479,16 @@ export async function fetchStudents() {
   return data || [];
 }
 
-/**
- * Nạp dữ liệu mẫu N5-N3 (Flashcard + Đề thi có Snapshot câu hỏi) vào Supabase
- */
 export async function seedDemoData(teacherId) {
-  if (!supabase) throw new Error('Chưa cấu hình Supabase.');
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
 
   const sampleDecksPayload = INITIAL_FLASHCARD_DECKS.map((d) => ({
     title: d.title,
     level: d.level,
     description: d.description,
     cards: d.cards,
+    class_id: null,
+    due_date: null,
     created_by: teacherId,
   }));
 
@@ -362,7 +501,12 @@ export async function seedDemoData(teacherId) {
       .map((q) => ({
         id: q.id,
         level: q.level,
-        skill: q.category === 'Ngữ pháp' ? 'grammar' : q.category === 'Đọc hiểu' ? 'reading' : 'vocab',
+        skill:
+          q.category === 'Ngữ pháp'
+            ? 'grammar'
+            : q.category === 'Đọc hiểu'
+            ? 'reading'
+            : 'vocab',
         question_type:
           q.category === 'Kanji'
             ? 'kanji_reading'
@@ -386,6 +530,8 @@ export async function seedDemoData(teacherId) {
       duration_minutes: e.durationMinutes,
       question_ids: e.questionIds,
       questions: snapshots,
+      class_id: null,
+      due_date: null,
       created_by: teacherId,
     };
   });
@@ -404,11 +550,8 @@ export async function seedDemoData(teacherId) {
   };
 }
 
-/**
- * Gọi Vercel Serverless Function /api/manage-student với JWT của giáo viên
- */
 export async function callManageStudentApi(payload) {
-  if (!supabase) throw new Error('Chưa cấu hình Supabase.');
+  if (!supabase) throw new Error('Chưa kết nối máy chủ.');
 
   const {
     data: { session },

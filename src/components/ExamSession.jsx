@@ -76,10 +76,24 @@ export function ExamSession({
     setIsSubmitting(true);
 
     let correctCount = 0;
-    questions.forEach((q) => {
-      if (answers[q.id] === q.correctIndex) {
-        correctCount += 1;
-      }
+    const details = questions.map((q) => {
+      const chosenIdx = answers[q.id];
+      const isCorrect = chosenIdx === q.correctIndex;
+      if (isCorrect) correctCount += 1;
+      return {
+        prompt: q.content,
+        passage: q.passage || '',
+        userAnswer:
+          chosenIdx !== undefined && q.options[chosenIdx] !== undefined
+            ? `${OPTION_LETTERS[chosenIdx]}. ${q.options[chosenIdx]}`
+            : '(Chưa trả lời)',
+        correctAnswer:
+          q.options[q.correctIndex] !== undefined
+            ? `${OPTION_LETTERS[q.correctIndex]}. ${q.options[q.correctIndex]}`
+            : '',
+        is_correct: isCorrect,
+        explanation: q.explanation || '',
+      };
     });
 
     const durationSeconds = Math.max(
@@ -98,6 +112,7 @@ export function ExamSession({
       assignmentId: exam.id,
       assignmentTitle: exam.title,
       mode: 'Thi thử JLPT',
+      level: exam.level || 'N5',
       status: 'Đã làm',
       score,
       correctCount,
@@ -105,6 +120,7 @@ export function ExamSession({
       durationSeconds,
       submittedAt: formatTimestamp(new Date()),
       wrongWords: [],
+      details,
     };
 
     try {
@@ -118,7 +134,7 @@ export function ExamSession({
         durationSeconds,
       });
     }
-  }, [answers, exam.id, exam.title, onSaveResult, questions, studentName]);
+  }, [answers, exam.id, exam.level, exam.title, onSaveResult, questions, studentName]);
 
   useEffect(() => {
     if (submittedResult || isSubmitting) return undefined;
